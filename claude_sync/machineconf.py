@@ -73,6 +73,11 @@ def machine_conf_path(repo: Path, hostname: str) -> Path:
     return Path(repo) / "machines" / f"{hostname}.conf"
 
 
+def secretscan_allow_path(repo: Path, hostname: str) -> Path:
+    """Per-machine allow list for the secret scan (claude_sync/secretscan.py)."""
+    return Path(repo) / "machines" / f"{hostname}.secretscan-allow"
+
+
 def write_machine_conf(repo: Path, hostname: str, project_path: str) -> None:
     """Create the conf with only the project path line (replaces any content)."""
     conf = machine_conf_path(repo, hostname)

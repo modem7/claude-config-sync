@@ -42,6 +42,9 @@ Usage: claude-sync.sh [push|pull|remote [--plugins] [--tools]|sync|bootstrap|doc
   Needs git 2.40+. A second run waits CLAUDE_SYNC_LOCK_WAIT seconds (default 10) for the first.
   Before apply overwrites or deletes a local file that differs, it copies it to
   ~/.claude/.claude-sync-backups/<UTC time>/. CLAUDE_SYNC_BACKUPS=N keeps the newest N (default 10; 0: none).
+  Capture holds back a changed file that looks like it holds a secret, or is over CLAUDE_SYNC_MAX_FILE_MB
+  (default 10; warns over CLAUDE_SYNC_WARN_FILE_MB, default 1); sync then exits 1 without pushing or applying.
+  False positives: machines/<hostname>.secretscan-allow (path:RULE or path:LINE:RULE). doctor reports them too.
   e.g. claude-sync.sh override add '.enabledPlugins["name@marketplace"]'
        claude-sync.sh profile use other-host   # follow machines/other-host/ (agents, hooks, skills, CLAUDE.md)
        claude-sync.sh tier basic               # stop syncing memory here (TIER= in machines/<hostname>.conf)

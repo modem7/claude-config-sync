@@ -446,7 +446,7 @@ Everything goes through one entry point. On Linux and macOS it is `claude-sync.s
 | `pull` | Bring in the default branch (keeping this machine's unmerged changes) and apply it. |
 | `remote [--plugins] [--tools]` | For a throwaway cloud session (see [Remote sessions](#claude-code-on-the-web-remote-sessions)): applies the checkout as it is, as machine `cloud` on the basic tier. Never fetches or pushes. `--plugins` and `--tools` opt in to installing plugins, `gh` and `ccusage`; `PLUGINS=full` on the cloud machine installs the plugins too. |
 | `bootstrap` | The one-time first sync that `install` runs for you. |
-| `doctor` | Check for a stuck sync, list plugins to install, and report MCP servers. Report only; it changes nothing. |
+| `doctor` | Check for a stuck sync, list plugins to install, report MCP servers, and secret-scan the new or changed live files capture would take. Report only; it changes nothing. |
 | `doctor remediate` | Check, and fix what is safe to fix. Never installs plugins itself (its retry sync does when `PLUGINS=full`). |
 | `doctor install-plugins [--yes]` | Run the plugin commands `doctor` lists, marketplaces first, after a y/N prompt (`--yes` skips it). Stops at the first failure. |
 | `override list` / `add PATH` / `remove PATH` | Manage settings that stay on this machine only. |
@@ -507,6 +507,8 @@ You rarely need these.
 | `CLAUDE_SYNC_HOSTNAME` | Override the machine name used for `sync/<hostname>`. |
 | `CLAUDE_SYNC_REMOTE` | `1` treats this as a throwaway cloud session, `0` as a machine you own. Unset: Claude Code's `CLAUDE_CODE_REMOTE=true` decides. |
 | `CLAUDE_SYNC_PR_DAYS` | Days this machine's sync PR may wait before `status --line` mentions it (default 3, a whole number; 0 turns that check off). |
+| `CLAUDE_SYNC_WARN_FILE_MB` | Capture warns about a file bigger than this many MiB (default 1). See "Secret scan at capture" under [What syncs](#what-syncs). |
+| `CLAUDE_SYNC_MAX_FILE_MB` | Capture holds back a file bigger than this many MiB (default 10). |
 
 ## What syncs
 
@@ -530,6 +532,8 @@ They are synced but are not part of this template: the public mirror never ships
 **Never synced:** `.credentials.json`, `~/.claude.json` (except the opt-in merge of its `mcpServers` key, `MCP_SYNC=on`, see below), plugin caches, and any session, task or security state.
 
 **Apply backups:** before `sync`, `pull`, `bootstrap` or `doctor remediate` overwrites or deletes a local file whose bytes differ from what it ends up with, the old file is copied to `~/.claude/.claude-sync-backups/<UTC time>/`, under its path in `~/.claude` (files from `~/.agents` go under `.agents/`). A run that changes nothing makes no folder. The newest 10 are kept (`CLAUDE_SYNC_BACKUPS`). The folder is local only (mode 0700 on Linux and macOS), is never captured, committed or published, and may hold copies of secrets from synced files. Restore steps are in [`docs/runbook.md`](docs/runbook.md).
+
+**Secret scan at capture:** before each commit, capture scans the files it added or changed for well-known token shapes (GitHub, `sk-` style, AWS, Slack, JWT), private key blocks, `Authorization: Bearer` and long values under `password`/`secret`/`token`/`api_key` names, and checks their size (warning over `CLAUDE_SYNC_WARN_FILE_MB`, default 1; refused over `CLAUDE_SYNC_MAX_FILE_MB`, default 10). A refused file is held back, never committed, and named with its line and rule only. `sync` then commits the clean files locally and exits 1 without pushing, pulling or applying, so this machine stops receiving other machines' changes until the file is fixed or allow-listed in `machines/<hostname>.secretscan-allow` (`path:RULE` or `path:LINE:RULE`; never published). `push` and `bootstrap` still push the clean part, then exit 1. The session hooks still exit 0. `doctor` reports the same hits as warnings without changing its exit code. It is a net, not a guarantee: it misses secrets in unknown shapes and anything already committed. See `docs/runbook.md`, "Secret scan at capture", and `docs/risks.md`, row 51.
 
 > [!WARNING]
 > Hook scripts run automatically (they are wired up through `settings.json`). A merged change to `dot-claude/hooks/` takes effect on every machine at its next sync. Review hook changes in the PR like any other code.
@@ -646,6 +650,7 @@ On Windows run the same commands with `py -3` in place of `python3`. `integratio
 | `gh` not found or not logged in | Install it and run `gh auth login`. Until then every sync refuses to push, because it cannot check that `origin` is private. |
 | Sync says "refusing to push" | `origin` is public, a template, or could not be checked. Point it at your own private, non-template repo; see [runbook](docs/runbook.md), "Sync refuses to push". |
 | `python3` / `py` not found, or "needs Python 3.12" | Install Python 3.12 or newer. On Windows the `py` launcher is best. |
+| Sync fails with "held back N file(s) from capture" | A changed file looks like it holds a secret, or is too large. The message names the file, line and rule (never the value). Fix the live file, or allow-list a false positive in `machines/<hostname>.secretscan-allow`, then sync again. Until then this machine neither pushes nor pulls on `sync`. See `docs/runbook.md`, "Secret scan at capture". |
 | Sync fails with "a real conflict" | Your pending changes and a merged change edited the same lines. The message says how to resolve or drop them. |
 | Settings on this machine never catch up | Check this machine's own sync PR is merged. Until then other machines do not have its changes. |
 | `sync SKIPPED` | The clone is not on its default branch. Switch back to it. |

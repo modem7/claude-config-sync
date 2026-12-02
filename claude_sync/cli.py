@@ -56,6 +56,9 @@ Usage: claude-sync.sh [push|pull|remote [--plugins] [--tools]|sync|bootstrap|doc
   Needs git 2.40+. A second run waits CLAUDE_SYNC_LOCK_WAIT seconds (default 10) for the first.
   Before apply overwrites or deletes a local file that differs, it copies it to
   ~/.claude/.claude-sync-backups/<UTC time>/. CLAUDE_SYNC_BACKUPS=N keeps the newest N (default 10; 0: none).
+  Capture holds back a changed file that looks like it holds a secret, or is over CLAUDE_SYNC_MAX_FILE_MB
+  (default 10; warns over CLAUDE_SYNC_WARN_FILE_MB, default 1); sync then exits 1 without pushing or applying.
+  False positives: machines/<hostname>.secretscan-allow (path:RULE or path:LINE:RULE). doctor reports them too.
   e.g. claude-sync.sh override add '.enabledPlugins["name@marketplace"]'
        claude-sync.sh profile use other-host   # follow machines/other-host/ (agents, hooks, skills, CLAUDE.md)
        claude-sync.sh tier basic               # stop syncing memory here (TIER= in machines/<hostname>.conf)
@@ -238,9 +241,8 @@ def _main(argv: list[str], env: Mapping[str, str]) -> int:
         with ExitStack() as stack:
             if cmd == "push":
                 gitflow.begin_sync(ctx, stack)
-                gitflow.do_capture_and_commit(ctx)
-                gitflow.do_squash(ctx)
-                pr.do_push(ctx)
+                held = _capture(ctx)
+                _push_tail(ctx, held)
             elif cmd == "pull":
                 if offline:
                     pass  # `remote`: no fetch and no rebase, whatever the branch or upstream
@@ -259,15 +261,18 @@ def _main(argv: list[str], env: Mapping[str, str]) -> int:
                     arm_auto()
             elif cmd == "sync":
                 gitflow.begin_sync(ctx, stack)
+                # A secret-scan refusal (CaptureRefused) stops here: the clean
+                # files are committed on the sync branch but not pushed. Apply
+                # would undo the held-back live file, and pushing without
+                # integrating could re-push work already merged.
                 gitflow.do_capture_and_commit(ctx)
                 doctor.finish_sync(ctx, applied=arm_auto)
             elif cmd == "bootstrap":
                 gitflow.begin_sync(ctx, stack)
                 gitflow.do_integrate(ctx)
                 gitflow.do_apply_merge(ctx)
-                gitflow.do_capture_and_commit(ctx)
-                gitflow.do_squash(ctx)
-                pr.do_push(ctx)
+                held = _capture(ctx)
+                _push_tail(ctx, held)
             elif cmd == "override":
                 _override(ctx, stack, args)
             elif cmd == "profile":
@@ -331,6 +336,36 @@ def _exclude_locally(repo: Path, rel: str) -> None:
                 exclude.write_text(text + ("" if not text or text.endswith("\n") else "\n") + f"/{rel}\n")
     except OSError:
         pass
+
+
+def _capture(ctx: SyncCtx) -> gitflow.CaptureRefused | None:
+    """do_capture_and_commit; a secret-scan refusal is returned, not raised,
+    so the clean files it committed can still be pushed."""
+    try:
+        gitflow.do_capture_and_commit(ctx)
+    except gitflow.CaptureRefused as held:
+        return held
+    return None
+
+
+def _push_tail(ctx: SyncCtx, held: gitflow.CaptureRefused | None) -> None:
+    """push's tail (squash, push, PR), which never touches the live config.
+    'push' and 'bootstrap' run it after a refusal too, since neither
+    integrates before pushing anyway; the run then ends with the refusal
+    (exit 1, as any Fail). A push failure on the way is printed first, so
+    neither message is lost."""
+    if held is None:
+        gitflow.do_squash(ctx)
+        pr.do_push(ctx)
+        return
+    try:
+        gitflow.do_squash(ctx)
+        pr.do_push(ctx)
+    except Fail as err:
+        print(f"claude-sync: {redact(err.message)}", file=sys.stderr)
+        if err.hint:
+            print(redact(err.hint), file=sys.stderr)
+    raise held
 
 
 def _status(args: list[str], env: Mapping[str, str]) -> int:

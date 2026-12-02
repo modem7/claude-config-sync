@@ -180,7 +180,7 @@ The third `SessionStart` hook runs `claude-sync.sh status --line --json`, which 
 
 What the line can say, most urgent first (with "N more" when there is more than one):
 
-- "the last claude-config sync (SessionEnd) failed with exit N": read the end of `~/.claude/claude-config-sync.log`. Each hook run ends its entry with `claude-sync-hook: <event> exit=<code> <UTC time>`; exit 124 means the 20 s `timeout` stopped it. Fix the cause and run `claude-sync.sh sync`. The line goes when a later hook sync ends with `exit=0`. A sync you run by hand writes no result line.
+- "the last claude-config sync (SessionEnd) failed with exit N": read the end of `~/.claude/claude-config-sync.log`. Each hook run ends its entry with `claude-sync-hook: <event> exit=<code> <UTC time>`; exit 124 means the 20 s `timeout` stopped it. Fix the cause and run `claude-sync.sh sync`. The line goes when a later hook sync ends with `exit=0`. A sync you run by hand writes no result line. A secret-scan hold-back also shows here as exit 1; see "Secret scan at capture".
 - "'claude-sync.sh doctor' reports a problem: …": the offline part of `doctor` (a stuck rebase, a hook that `settings.json` runs but that does not exist, a hook tracked without the exec bit, a too-long memory folder name). Run `doctor` for the details and the fix; see "A sync seems stuck". Drift between live files and the repo is left to `doctor`, since it can show mid-sync.
 - "this machine's changes on sync/<hostname> have waited over N days for their PR": merge or close the PR on GitHub, then run `sync`. The age is that of the local branch (its oldest reflog entry), so rebuilding it on a newer default branch does not reset it. `CLAUDE_SYNC_PR_DAYS=<days>` sets N (default 3, a whole number; 0 turns this check off). If the PR is already merged, the next sync deletes the branch and the line goes.
 - "the sync tier changed to basic" or "… to full": the `TIER=` line changed and the next sync switches (see "Choose or switch a sync tier"). After a switch to full, check the `memory/` diff of the next sync PR.
@@ -310,6 +310,49 @@ Keep the tool surface small, because every tool definition costs tokens each ses
 - The write goes through `claude_sync/safejson.py`: it re-checks size and mtime just before the swap (Claude Code rewrites this file; the step retries three times, then skips with one line), backs the file up to `~/.claude/.claude-sync-mcp-backups/` (newest 10 kept), keeps mode 0600, and does nothing when the merge equals the live file.
 - Deletes do not propagate (there is no base snapshot to tell a removed server from a new one). To remove a server everywhere, remove it from `~/.claude.json` on each machine and from `mcp/servers.json` in the repo.
 - A moved clone together with a local edit to `mcpServers` makes capture refuse, like any other local edit; run `pull` after saving your edit elsewhere.
+
+## Secret scan at capture
+
+Capture scans what it is about to commit, so a token pasted into a chat and saved to memory does not land in git history. It is a net, not a guarantee: see `docs/risks.md`, row 51, for what it misses and what it can flag by mistake.
+
+**What is scanned.** Only the files capture added or changed in this run (never deletions, never unchanged files), under `dot-claude/`, `dot-agents/`, `memory/`, `machines/<profile>/` and `mcp/servers.json`. Each line is checked (very long lines in overlapping windows of 10,000 characters) for GitHub, `sk-` style, AWS, Slack and JWT token shapes, private key blocks, `Authorization: Bearer ...`, and long mixed letter-and-digit values under a `password`, `secret`, `token`, `apikey` or `api_key` style name (or one ending in `accesstoken`, `authtoken`, `authkey`, `secretkey`, `signingkey` or `clientsecret`, joined or split). Binary files get the size check only. Links are never followed.
+
+**Size cap.** A file over `CLAUDE_SYNC_WARN_FILE_MB` (default 1) gets a warning and is still captured. A file over `CLAUDE_SYNC_MAX_FILE_MB` (default 10) is held back like a secret hit. Both take a number of MiB; a bad value falls back to the default with a warning.
+
+**What a refusal looks like.** On stderr, with the file, line and rule, never the value:
+
+```text
+claude-sync: held back 1 file(s) from capture (secret scan hit or over the size limit); they were not committed. Everything else was committed on sync/<hostname>.
+  memory/note.md:3: github-token
+  To fix: review each file above in the live config and remove the secret (or shrink it), or for a false positive add path:LINE:RULE to machines/<hostname>.secretscan-allow; then run 'claude-sync.sh sync' again. ...
+```
+
+**What happens on a refusal.**
+
+- The held-back file stays live-only: it is never hashed into the clone's `.git`, and the clone keeps the version from the last commit (or none, for a new file).
+- `sync` commits the clean files locally on `sync/<hostname>`, then stops with exit 1. It does **not** push, integrate or apply. Until the file is fixed or allow-listed, this machine neither shares its changes nor receives the other machines' changes.
+- `push` and `bootstrap` still push the clean part and update the PR, then exit 1.
+- `override add|remove`, `profile use|copy`, `tier` and `machine` capture first, so a refusal stops them before their own change; the refusal ends with a line saying the requested change was NOT made.
+- An explicit `pull` still overwrites or deletes a held-back live file with the clone's version, keeping a backup in `~/.claude/.claude-sync-backups/`.
+- If a run stops after capture copied the live files into the clone (Ctrl-C, a git error), it puts them back before it exits. `pull`, `push` and `bootstrap` also scan any uncommitted file under the scanned folders before their own 'clone edits' commit; a hit is held back the same way and nothing is committed, so the next `sync` refuses as usual.
+- The session hooks always exit 0 (each ends in `; true`), so a refusal never breaks a session. It shows as "claude-config sync failed - see claude-config-sync.log", and in the log with `exit=1`.
+- `claude-sync.sh doctor` lists the same hits as `WARNING: secret scan: ...` lines without changing its exit code. It checks the live files that are new or differ from the clone, reads only, and prints file, line and rule only. With a settings override, `doctor` scans the whole live `settings.json` (override values included), while capture scans only the shared part it commits, so `doctor` can warn about an override value that `sync` never holds back.
+
+**How to fix.**
+
+1. Open the named file in the live config (`~/.claude/...`, `~/.agents/skills/...`, or the memory folder for `memory/...`) and go to the line.
+2. A real secret: remove it (for memory, rewrite the note without the value). Rotate the secret if it was ever committed or pushed before.
+3. A false positive: add an entry to `machines/<hostname>.secretscan-allow` in the clone (`~/claude-config`). Do not commit it by hand: the next `sync` reads it, captures the file and commits the allow list with the rest, so it reaches the other machines through this machine's PR. One entry per line, `#` starts a comment:
+
+   ```text
+   # path:RULE allows that rule anywhere in the file
+   dot-claude/rules/pem-notes.md:private-key-block
+   # path:LINE:RULE allows it on one line only
+   memory/note.md:3:password-assignment
+   ```
+
+   Paths are the repo paths shown in the report, `/`-separated. Rules are `github-token`, `openai-style-key`, `aws-access-key`, `private-key-block`, `bearer-header`, `slack-token`, `jwt` and `password-assignment`. A malformed line is ignored with a warning that names its line number only. A line entry stops matching if the file's lines move, so prefer `path:RULE` for a file you edit often. A `path:RULE` entry allows that rule on every line of the file, lines added later included, so a real secret of the same kind added to that file afterwards is not caught. The file is under `machines/`, so it is never published.
+4. Run `claude-sync.sh sync` again.
 
 ## Audit what a repo costs in tokens (repomix)
 

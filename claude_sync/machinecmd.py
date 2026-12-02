@@ -90,7 +90,7 @@ def _change(ctx: SyncCtx, stack: ExitStack, message: str, edit: Callable[[], Non
     """The shared flow: this machine's own pending edits go out first, then the
     one change is committed onto this machine's sync branch and its PR."""
     gitflow.begin_sync(ctx, stack)
-    gitflow.do_capture_and_commit(ctx)
+    doctor.capture_first(ctx, message)
     edit()
     gitflow.commit_worktree(ctx, message)
     doctor.finish_sync(ctx)

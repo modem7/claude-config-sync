@@ -36,10 +36,19 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from claude_sync import machineconf, mcpsync, overlay, profile, safety, skilllinks, syncfiles
+from claude_sync import (
+    machineconf,
+    mcpsync,
+    overlay,
+    profile,
+    safety,
+    secretscan,
+    skilllinks,
+    syncfiles,
+)
 from claude_sync.lock import DEFAULT_WAIT, SyncLock
 from claude_sync.memorypath import long_name_warning, resolve_memory_dir
-from claude_sync.util import Fail, redact, run
+from claude_sync.util import Fail, printable, redact, run
 
 MIN_GIT = (2, 40)
 
@@ -627,11 +636,9 @@ def keep_exec_bits(ctx: SyncCtx, base: str) -> None:
         )
 
 
-def commit_worktree(ctx: SyncCtx, msg: str) -> None:
-    """Commits everything in the working tree onto the sync branch (creating
-    it off the default branch if needed), when it differs from the
-    effective state. Never commits on the default branch. Exec bits are
-    kept as keep_exec_bits says, against the effective commit."""
+def check_denylist(ctx: SyncCtx) -> None:
+    """Fail when a denylisted file is in the clone's working tree. Runs
+    before anything there is staged or hashed."""
     try:
         safety.assert_no_denylisted_files(ctx.repo)
     except Fail as err:
@@ -640,6 +647,14 @@ def commit_worktree(ctx: SyncCtx, msg: str) -> None:
             hint=f"  {err.message}\n  Remove it from {ctx.repo} (it must never be synced),"
             " then re-run.",
         ) from None
+
+
+def commit_worktree(ctx: SyncCtx, msg: str) -> None:
+    """Commits everything in the working tree onto the sync branch (creating
+    it off the default branch if needed), when it differs from the
+    effective state. Never commits on the default branch. Exec bits are
+    kept as keep_exec_bits says, against the effective commit."""
+    check_denylist(ctx)
     _out(ctx, "add", "-A", what=f"git add failed in {ctx.repo}.")
     eff = effective_commit(ctx)
     keep_exec_bits(ctx, eff)
@@ -824,6 +839,9 @@ def adopt_remote_sync_branch(ctx: SyncCtx) -> None:
             file=sys.stderr,
         )
 
+    # Uncommitted capture-root files may be live files a failed run left
+    # unscanned: scan before anything is hashed, hold back what is refused.
+    held = scan_captured(ctx)
     _out(ctx, "add", "-A", what=f"git add failed in {repo}.")
     head = _out(ctx, "rev-parse", "HEAD")
     keep_exec_bits(ctx, head)
@@ -853,6 +871,8 @@ def adopt_remote_sync_branch(ctx: SyncCtx) -> None:
         set_sync_branch(ctx, new, remote)
     materialise(ctx)
     print(f"claude-sync: picked up this machine's open {sb} from origin.")
+    if held:
+        raise _refusal(ctx, held)
 
 
 # ── applied-commit record ────────────────────────────────────────────────
@@ -1191,57 +1211,281 @@ def do_capture_and_commit(ctx: SyncCtx) -> bool:
     stamp = applied_override_stamp(ctx)
     local_settings = ctx.claude_home / "settings.json"
     shared = ctx.repo / "dot-claude" / "settings.json"
-    with tempfile.TemporaryDirectory(prefix="claude-sync-") as tmp_name:
-        tmp = Path(tmp_name)
-        split = local_settings.is_file() and (override.is_file() or stamp.is_file())
-        shared_before = tmp / "shared-before.json"
-        override_before = tmp / "override-before.json"
-        if split:
-            # Every input is checked before capture touches the clone, so
-            # a typo fails with the working tree as it was.
-            for path in (local_settings, override, stamp):
-                if path.is_file():
-                    overlay.load_json(path)
-            # From the effective commit, not the working tree: a run that
-            # failed after capture left the merged live file there.
-            had_shared = _export_shared_settings(ctx, effective_commit(ctx), shared_before, tmp)
-            # What the last apply layered on. No record means nothing was:
-            # local lacking an override key then means "not applied yet".
-            override_before.write_bytes(stamp.read_bytes() if stamp.is_file() else b"{}\n")
-        if mode == MEMORY_ADOPT and _tier_record(ctx) == machineconf.TIER_BASIC:
-            # Only when no adopting apply merged it in yet. Local only: the
-            # clone is not touched until profile_capture.
-            _adopt_memory(ctx, memory_dir)
-
-        try:
-            # Profile-owned entries stay out of the shared copy; a local edit
-            # to one goes back into machines/<profile>/ instead.
-            profile.profile_capture(
-                ctx.repo, ctx.claude_home, ctx.agents_home, memory_dir, prof, True,
-                memory_delete=mode == MEMORY_ON,
-            )
+    copied = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="claude-sync-") as tmp_name:
+            tmp = Path(tmp_name)
+            split = local_settings.is_file() and (override.is_file() or stamp.is_file())
+            shared_before = tmp / "shared-before.json"
+            override_before = tmp / "override-before.json"
             if split:
-                overlay.split_files(
-                    local_settings, shared_before, override_before, override, shared
+                # Every input is checked before capture touches the clone, so
+                # a typo fails with the working tree as it was.
+                for path in (local_settings, override, stamp):
+                    if path.is_file():
+                        overlay.load_json(path)
+                # From the effective commit, not the working tree: a run that
+                # failed after capture left the merged live file there.
+                had_shared = _export_shared_settings(
+                    ctx, effective_commit(ctx), shared_before, tmp
                 )
-        except BaseException:
-            # Capture put the merged live file (shared plus override) in the
-            # clone. Left there, a later 'clone edits' commit (pull,
-            # bootstrap) would send the override's values out as shared.
-            if split:
-                _restore_shared_settings(shared, shared_before if had_shared else None)
-            raise
+                # What the last apply layered on. No record means nothing was:
+                # local lacking an override key then means "not applied yet".
+                override_before.write_bytes(stamp.read_bytes() if stamp.is_file() else b"{}\n")
+            if mode == MEMORY_ADOPT and _tier_record(ctx) == machineconf.TIER_BASIC:
+                # Only when no adopting apply merged it in yet. Local only: the
+                # clone is not touched until profile_capture.
+                _adopt_memory(ctx, memory_dir)
 
-    if mcp is not None:
-        mcpsync.capture(claude_json_path(ctx), ctx.repo, mcp, mcpsync.default_say)
+            try:
+                # Profile-owned entries stay out of the shared copy; a local edit
+                # to one goes back into machines/<profile>/ instead.
+                copied = True
+                profile.profile_capture(
+                    ctx.repo, ctx.claude_home, ctx.agents_home, memory_dir, prof, True,
+                    memory_delete=mode == MEMORY_ON,
+                )
+                if split:
+                    overlay.split_files(
+                        local_settings, shared_before, override_before, override, shared
+                    )
+            except BaseException:
+                # Capture put the merged live file (shared plus override) in the
+                # clone. Left there, a later 'clone edits' commit (pull,
+                # bootstrap) would send the override's values out as shared.
+                if split:
+                    _restore_shared_settings(shared, shared_before if had_shared else None)
+                raise
+
+        if mcp is not None:
+            mcpsync.capture(claude_json_path(ctx), ctx.repo, mcp, mcpsync.default_say)
+        # Last capture step done: scan what it changed, hold back what is refused.
+        held = scan_captured(ctx)
+    except BaseException:
+        # Anything from the first copy to the end of the scan (Ctrl-C too):
+        # no unscanned live file may stay in the clone's working tree.
+        if copied:
+            _undo_capture(ctx)
+        raise
+    refused = [r.path for r in held]
     commit_worktree(ctx, f"sync: {ctx.hostname} {_now()}")
-    # Live now equals the effective state by construction, so a failed push
-    # after this point must not later look like a stale clone.
+    # Live now equals the effective state apart from any held-back file,
+    # which stays live-only and is scanned again by every capture. The
+    # stamp is recorded even then: without it, the clean files just
+    # committed would make the next sync see "clone moved and live has
+    # local edits" and refuse to capture, instead of refusing the same way.
     record_applied_commit(ctx)
-    if mode == MEMORY_ADOPT:
+    if mode == MEMORY_ADOPT and not any(r.startswith("memory/") for r in refused):
         # Local memory is all in the commit now, so a mirroring apply loses nothing.
+        # Not while a memory file is held back: the apply would delete it.
         _end_memory_adoption(ctx)
+    if held:
+        raise _refusal(ctx, held)
     return True
+
+
+# ── secret scan at capture ───────────────────────────────────────────────
+
+
+class CaptureRefused(Fail):
+    """Capture held back files the secret scan refused (a secret-like line,
+    or over the hard size limit). Everything else was committed. `paths` are
+    the held-back repo paths. Exits 1 like any other Fail. 'sync' stops at
+    it (clean files committed, not pushed or applied); 'push' and
+    'bootstrap' still push. Nothing applies after it, since an apply would
+    delete or overwrite the live-only file."""
+
+    def __init__(self, message: str, hint: str, paths: list[str]) -> None:
+        super().__init__(message, hint)
+        self.paths = paths
+
+
+def _capture_roots(ctx: SyncCtx) -> list[str]:
+    """Literal pathspecs for everything capture writes into the clone. A
+    clone-only edit elsewhere has no live copy, so it is never scanned or
+    restored here."""
+    roots = (
+        "dot-claude",
+        "dot-agents",
+        "memory",
+        f"machines/{current_profile(ctx)}",
+        mcpsync.REPO_FILE,
+    )
+    return [f":(literal){r}" for r in roots]
+
+
+def captured_changes(ctx: SyncCtx, base: str) -> list[str]:
+    """Paths capture added or changed against `base` (renames as adds,
+    deletions left out). Worked out in a throwaway index and object store
+    (the clone's objects as an alternate), so a file about to be refused
+    is never hashed into the clone's .git and the real index is untouched."""
+    objects = _out(ctx, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    with tempfile.TemporaryDirectory(prefix="claude-sync-scan-") as tmp_name:
+        tmp = Path(tmp_name)
+        (tmp / "objects").mkdir()
+        env = {
+            "GIT_INDEX_FILE": str(tmp / "index"),
+            "GIT_OBJECT_DIRECTORY": str(tmp / "objects"),
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects,
+        }
+        out = ""
+        for args in (
+            ("read-tree", base),
+            ("add", "-A"),
+            (
+                "diff", "--cached", "--name-only", "-z", "--no-renames",
+                "--diff-filter=AMT", base, "--", *_capture_roots(ctx),
+            ),
+        ):
+            result = _git(ctx, *args, env=env)
+            if result.returncode != 0:
+                raise Fail(
+                    f"could not list what capture changed in {ctx.repo} (git {args[0]} failed).",
+                    hint=result.stderr.rstrip("\n"),
+                )
+            out = result.stdout
+    return [p for p in out.split("\0") if p]
+
+
+def _restore_path(ctx: SyncCtx, base: str, rel: str) -> None:
+    """Puts `rel` back as `base` has it, in the index and the working tree,
+    or removes it from both when `base` has none. From `base` (the
+    effective commit), not HEAD: HEAD is the default branch."""
+    if _ok(ctx, "cat-file", "-e", f"{base}:{rel}"):
+        _out(
+            ctx, "checkout", base, "--", f":(literal){rel}",
+            what=f"could not restore {rel} in {ctx.repo}.",
+        )
+        return
+    _out(
+        ctx, "update-index", "--force-remove", "--", rel,
+        what=f"could not unstage {rel} in {ctx.repo}.",
+    )
+    path = ctx.repo / rel
+    if os.path.lexists(path) and not path.is_dir():
+        path.unlink()
+
+
+def scan_captured(ctx: SyncCtx) -> list[secretscan.FileResult]:
+    """Scans the files capture just added or changed in the clone and holds
+    back the refused ones (restored as the effective commit has them, so
+    the clone never holds their content). Warnings are printed and never
+    fail the run. Returns the held-back files' results."""
+    check_denylist(ctx)  # before anything is hashed
+    base = effective_commit(ctx)
+    changed = captured_changes(ctx, base)
+    if not changed:
+        return []
+    allow = secretscan.load_allow_list(machineconf.secretscan_allow_path(ctx.repo, ctx.hostname))
+    report = secretscan.scan_paths(ctx.repo, changed, allow)
+    refused = [r for r in report.files if r.refused]
+    notes = secretscan.Report(
+        files=[r for r in report.files if not r.refused], warnings=report.warnings
+    )
+    for line in secretscan.format_report(notes):
+        print(f"claude-sync: secret scan: {line}", file=sys.stderr)
+    for result in refused:
+        try:
+            _restore_path(ctx, base, result.path)
+        except (Fail, OSError) as err:
+            raise Fail(
+                f"could not hold back {printable(result.path)} from capture, so"
+                " nothing was committed.",
+                hint=_hint(
+                    f"  {err}",
+                    f"  Before any other sync or pull, run: git -C {ctx.repo} checkout"
+                    f" {base} -- <that path> (or delete it if it is new), then fix the"
+                    " live file and re-run.",
+                ),
+            ) from None
+    return refused
+
+
+def _uncommitted_in_roots(ctx: SyncCtx, base: str) -> list[str]:
+    """Fallback for _undo_capture when captured_changes failed: paths under
+    the capture roots that differ from `base` or are untracked. Hashes
+    nothing into the clone's object store."""
+    roots = _capture_roots(ctx)
+    changed = _out(
+        ctx, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=AMT", base, "--", *roots
+    )
+    untracked = _out(ctx, "ls-files", "-z", "--others", "--exclude-standard", "--", *roots)
+    return sorted({p for p in (changed + "\0" + untracked).split("\0") if p})
+
+
+def _undo_capture(ctx: SyncCtx) -> None:
+    """After capture copied live files into the clone and then failed (an
+    error, Ctrl-C, a failed hold-back): puts every path capture added or
+    changed back as the effective commit has it, so no unscanned live file
+    is left for a later 'clone edits' commit. The live config keeps them,
+    so the next capture copies them again. Best effort: never raises, and
+    says what to check by hand when a step fails."""
+    try:
+        base = effective_commit(ctx)
+        try:
+            paths = captured_changes(ctx, base)
+        except Fail:
+            paths = _uncommitted_in_roots(ctx, base)
+        failed = []
+        for rel in paths:
+            try:
+                _restore_path(ctx, base, rel)
+            except (Fail, OSError):
+                failed.append(rel)
+        clean = not failed
+    except Exception:  # noqa: BLE001 - best effort; the original error is re-raised
+        clean = False
+    if clean:
+        return
+    print(
+        "claude-sync: the run stopped after capture copied live files into the clone, and"
+        " they could not all be put back. Before any other sync or pull, check"
+        f" 'git -C {ctx.repo} status' and restore or delete every uncommitted file under"
+        " dot-claude/, dot-agents/, memory/, machines/ or mcp/ (the live config keeps them).",
+        file=sys.stderr,
+    )
+
+
+def commit_clone_edits(ctx: SyncCtx) -> None:
+    """The 'clone edits' commit that integrate and squash start with. An
+    uncommitted file under the capture roots may be a live file a failed
+    run copied in and never scanned, so they are scanned first. A refused
+    one is held back (restored, not committed) and nothing else is
+    committed either: a commit here would move the effective commit
+    without an apply, and the next 'sync' would then refuse to capture
+    ("clone moved and live has local edits") instead of refusing the
+    same way. The next capture copies live over the leftovers anyway."""
+    held = scan_captured(ctx)
+    if held:
+        raise _refusal(ctx, held, committed=False)
+    commit_worktree(ctx, f"sync: {ctx.hostname} clone edits {_now()}")
+
+
+def _refusal(
+    ctx: SyncCtx, held: list[secretscan.FileResult], *, committed: bool = True
+) -> CaptureRefused:
+    """The one error a refused capture ends with: what was held back (file,
+    line and rule only, never a value) and what to do. `committed` says
+    whether everything else was committed."""
+    allow = machineconf.secretscan_allow_path(ctx.repo, ctx.hostname).relative_to(ctx.repo)
+    lines = [f"  {line}" for line in secretscan.format_report(secretscan.Report(files=held))]
+    lines.append(
+        f"  To fix: review each file above in the live config and remove the secret (or"
+        f" shrink it), or for a false positive add path:LINE:RULE to {allow.as_posix()};"
+        " then run 'claude-sync.sh sync' again. Until then it stays live-only, and"
+        " 'sync' neither pushes nor pulls on this machine."
+    )
+    rest = (
+        f"Everything else was committed on {sync_branch(ctx.hostname)}."
+        if committed
+        else "Nothing else was committed either."
+    )
+    return CaptureRefused(
+        f"held back {len(held)} file(s) from capture (secret scan hit or over the size"
+        f" limit); they were not committed. {rest}",
+        hint="\n".join(lines),
+        paths=[r.path for r in held],
+    )
 
 
 def do_integrate(ctx: SyncCtx) -> None:
@@ -1249,7 +1493,7 @@ def do_integrate(ctx: SyncCtx) -> None:
     branch on top of it, fast-forwards the local default branch, and
     updates the working tree. Callers apply straight after."""
     default, repo = ctx.default, ctx.repo
-    commit_worktree(ctx, f"sync: {ctx.hostname} clone edits {_now()}")
+    commit_clone_edits(ctx)
     target = _out(ctx, "rev-parse", f"refs/remotes/origin/{default}")
     rebuild_sync_branch(ctx, target)
     head = _out(ctx, "rev-parse", "HEAD")
@@ -1273,7 +1517,7 @@ def do_integrate(ctx: SyncCtx) -> None:
 def do_squash(ctx: SyncCtx) -> None:
     """Squashes the sync branch onto the local default branch without moving
     anything else ('push' doesn't integrate)."""
-    commit_worktree(ctx, f"sync: {ctx.hostname} clone edits {_now()}")
+    commit_clone_edits(ctx)
     rebuild_sync_branch(ctx, _out(ctx, "rev-parse", "HEAD"))
     materialise(ctx)
 

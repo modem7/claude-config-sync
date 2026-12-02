@@ -29,7 +29,16 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 
-from claude_sync import gitflow, machineconf, mcpdoctor, overlay, pr, profile, syncfiles
+from claude_sync import (
+    gitflow,
+    machineconf,
+    mcpdoctor,
+    overlay,
+    pr,
+    profile,
+    secretdoctor,
+    syncfiles,
+)
 from claude_sync.gitflow import SyncCtx
 from claude_sync.memorypath import long_name_warning
 from claude_sync.syncfiles import _remove
@@ -135,6 +144,11 @@ def do_doctor(
     # Report only too: MCP warnings are never an ISSUE (literal secrets in
     # ~/.claude.json are normal), and the check reads, never writes.
     for line in mcpdoctor.mcp_report(ctx):
+        print(line)
+
+    # Report only as well: a secret-scan hit is a WARNING, never an ISSUE,
+    # and the scan reads the live files without writing anything.
+    for line in secretdoctor.secret_report(ctx):
         print(line)
 
     if not report.issues:
@@ -767,6 +781,19 @@ def doctor_profile(ctx: SyncCtx, report: Callable[[str], None], remediate: bool)
 # ── the shared tail ──────────────────────────────────────────────────────
 
 
+def capture_first(ctx: SyncCtx, change: str) -> None:
+    """do_capture_and_commit before a command's own change. A secret-scan
+    refusal stops the command before that change, so the refusal says so."""
+    try:
+        gitflow.do_capture_and_commit(ctx)
+    except gitflow.CaptureRefused as held:
+        hint = (
+            f"{held.hint}\n  The requested change ({change}) was NOT made; run the same"
+            " command again once 'claude-sync.sh sync' holds nothing back."
+        )
+        raise gitflow.CaptureRefused(held.message, hint, held.paths) from None
+
+
 def finish_sync(ctx: SyncCtx, applied: Callable[[], None] | None = None) -> None:
     """The tail every repo-changing command shares once its own commits are
     on the sync branch: integrate, apply, then push and open the PR.
@@ -801,7 +828,7 @@ def override_add(ctx: SyncCtx, stack: ExitStack, expr: str) -> None:
     gitflow.begin_sync(ctx, stack)
     # Capture first so any other pending local edits are committed as
     # shared, then move this one key out of the shared file.
-    gitflow.do_capture_and_commit(ctx)
+    capture_first(ctx, f"override add {expr}")
     overlay.overlay_add(
         ctx.repo, gitflow.current_profile(ctx), ctx.claude_home / "settings.json", expr
     )
@@ -817,7 +844,7 @@ def override_remove(ctx: SyncCtx, stack: ExitStack, expr: str) -> None:
     gitflow.begin_sync(ctx, stack)
     # Capture while the override still owns the key, so its local value
     # isn't mistaken for a new shared value, then drop it and re-apply.
-    gitflow.do_capture_and_commit(ctx)
+    capture_first(ctx, f"override remove {expr}")
     overlay.overlay_remove(ctx.repo, gitflow.current_profile(ctx), expr)
     gitflow.commit_worktree(ctx, f"override: {ctx.hostname} stops overriding {expr}")
     finish_sync(ctx)
@@ -863,7 +890,7 @@ def profile_use(ctx: SyncCtx, stack: ExitStack, name: str) -> None:
         )
     gitflow.begin_sync(ctx, stack)
     # Capture under the old profile first, so pending edits land in it.
-    gitflow.do_capture_and_commit(ctx)
+    capture_first(ctx, f"profile use {name}")
     machineconf.write_machine_profile(ctx.repo, own, "" if name == own else name)
     gitflow.commit_worktree(ctx, f"profile: {own} uses profile {name}")
     finish_sync(ctx)
@@ -931,7 +958,7 @@ def tier_use(ctx: SyncCtx, stack: ExitStack, tier: str, project: str | None = No
     gitflow.begin_sync(ctx, stack)
     # Capture under the old tier first, so pending edits (memory too, when
     # leaving full) go out before anything changes.
-    gitflow.do_capture_and_commit(ctx)
+    capture_first(ctx, f"tier {tier}")
     if new_project is not None:
         machineconf.write_primary_project_path(ctx.repo, host, new_project)
     machineconf.write_machine_tier(ctx.repo, host, tier)
@@ -1015,7 +1042,7 @@ def profile_copy(
             raise Fail("Aborted: nothing was copied.")
 
     gitflow.begin_sync(ctx, stack)
-    gitflow.do_capture_and_commit(ctx)
+    capture_first(ctx, f"profile copy {source}")
     # Checked again before anything is replaced: either may have changed
     # since, and a refusal must leave machines/<own>/ as it was.
     overlay.check_override_path(own_ov)
