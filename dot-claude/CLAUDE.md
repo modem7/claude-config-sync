@@ -43,6 +43,7 @@ This is my standing, explicit request to use subagents, and it covers every suba
 - `search` (Haiku): broad repo lookups, returns paths and `file:line` only.
 - `audit` (Haiku): check a diff and run tests before a commit or PR.
 - `script-writer` (Opus): new scripts, rewrites and hook scripts.
+- `code-reviewer` (Opus): careful review of a diff or PR before merge. Review only.
 - `pr-shepherd` (Haiku): branch to open PR, then CI state.
 - `ci-debugger` (Sonnet): root cause of a failed pipeline. Read-only.
 - `renovate-triage` (Sonnet): sort Renovate PRs into safe or needs a look.
