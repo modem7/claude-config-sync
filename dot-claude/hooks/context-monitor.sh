@@ -12,6 +12,9 @@
 #   2. Takes the token usage of the last assistant message in the
 #      transcript: input + cache read + cache creation + output.
 #      That is the context the next request will re-read.
+#      If usage.iterations has "message" entries (an advisor call
+#      was made), it uses the last one: the top-level figures are
+#      then a sum over iterations and roughly double the context.
 #   3. Compares it with absolute token thresholds, not a % of the
 #      window. With a 1M window, a % rule first warns at ~600k used,
 #      long after the session has become expensive.
@@ -80,6 +83,16 @@ try:
         if e.get("type") != "assistant" or e.get("isSidechain"):
             continue
         u = (e.get("message") or {}).get("usage") or {}
+        if not isinstance(u, dict):
+            u = {}
+        # An advisor call adds iterations; top-level usage is then the
+        # sum of them. The last "message" iteration is the real context.
+        its = u.get("iterations")
+        if isinstance(its, list):
+            msgs = [i for i in its
+                    if isinstance(i, dict) and i.get("type") == "message"]
+            if msgs:
+                u = msgs[-1]
         t = sum(int(u.get(k) or 0) for k in (
             "input_tokens", "cache_read_input_tokens",
             "cache_creation_input_tokens", "output_tokens"))
