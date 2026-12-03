@@ -574,7 +574,7 @@ A third `SessionStart` hook runs `claude-sync.sh status --line --json`. It shows
 - Every `sync` rebuilds that commit and force-pushes **only that branch** (with a lease). Nothing auto-merges.
 - While a PR is pending the clone stays on the default branch, but its working tree shows this machine's pending state, so `git status` lists pending changes. That is expected.
 - Do not `git stash`, `git reset --hard` or `git commit` in the clone while a PR is pending, or the next sync may push a PR that drops files.
-- `sync`, `push`, `bootstrap`, `override add|remove` and `profile use|copy` need `gh` logged in. Without it, the branch is pushed and the config applied, but the command exits non-zero and prints the `gh pr create` command to run by hand.
+- `sync`, `push`, `bootstrap`, `override add|remove`, `profile use|copy`, `tier basic|full` and `machine NAME` (except `show`) need `gh` logged in. Without it, nothing new is pushed, because the tool cannot check that `origin` is private. When there is something to push or a PR to confirm, the command exits non-zero. Every one except `push` still applies the config. If an earlier run pushed the branch but could not confirm its PR, it prints the `gh pr create` command to run by hand.
 - Two runs at once (one session's end, another's start) are kept apart by an OS lock in the clone's `.git`, on Linux, macOS and Windows. A run waits `CLAUDE_SYNC_LOCK_WAIT` seconds, then fails.
 - If you only use the clone to develop the tool on a feature branch, `sync` prints `sync SKIPPED` and exits 0 rather than committing your config onto it.
 
