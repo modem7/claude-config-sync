@@ -625,7 +625,7 @@ A rebuilt machine with the **same hostname** just works, because its config and 
 
 Every enabled plugin, MCP server and skill adds tokens to every session. `integrations.json` at the repo root records the ones you keep installed but switched off, in three buckets (copy `integrations.example.json` to `integrations.json` to start; without the file, everything found disabled is just listed as unclassified):
 
-- **Off until asked**: installed and disabled. You tell Claude you want one ("you have access to Home Assistant") and Claude enables it, then tells you it loads in a new session.
+- **Off until asked**: installed and disabled. You tell Claude you want one ("you have access to Home Assistant") and Claude enables it, then tells you it loads in a new session. Entries whose note says they are switched in the app or claude.ai settings (such as connectors) are the exception: you toggle those yourself.
 - **Enabled per project**: on only in the listed projects (matched by folder name, so the same entry works on Linux and Windows).
 - **Uninstalled**: removed on purpose, kept on the list so it is not reinstalled by accident.
 

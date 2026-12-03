@@ -58,4 +58,4 @@ Each agent is a Markdown file with frontmatter (`name`, `description`, `model`, 
 
 ## Standing request to use subagents
 
-`dot-claude/CLAUDE.md` states that using subagents is the owner's explicit request, for every agent defined (shared, profile or project), not only the ones it lists. It targets the "do not spawn agents unless asked" default in cloud sessions on some plans. Its effect on that default is untested.
+`dot-claude/CLAUDE.md` states that using subagents is the owner's explicit request, for every agent defined (shared, profile or project). It targets the "do not spawn agents unless asked" default in cloud sessions on some plans. Its effect on that default is untested.

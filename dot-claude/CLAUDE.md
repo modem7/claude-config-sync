@@ -22,6 +22,7 @@ If the user mentions a tool you cannot see, or says "you have access to" somethi
 
 - Run `python3 ~/claude-config/scripts/integration.py enable KIND NAME` (`KIND` is `plugin`, `mcp` or `skill`; add `--project PATH` for an MCP server; use `py -3` on Windows). `disable` reverses it, and `--dry-run` shows the change without making it. It backs up the file first and prints only a one-line result, never an MCP server's command, arguments or environment. Do not edit `~/.claude.json` by hand, and never print it (it can hold tokens).
 - An MCP server that is defined only at user scope cannot be switched per project by this script; say so and ask the user how to proceed.
+- An entry whose note says it is switched in the app or claude.ai settings cannot be toggled by the script; tell the user to switch it there.
 
 ## Scratch files and cleanup
 
@@ -38,21 +39,7 @@ Delegate broad repo searches and full test runs to the Haiku subagents (`search`
 
 ## Agents for common jobs
 
-This is my standing, explicit request to use subagents, and it covers every subagent I have defined, not only the ones listed below. Machine-specific and project agents count too: check the agent list (`/agents`, or `~/.claude/agents/` and the project's `.claude/agents/`) and use any whose description matches the job, without asking me first. I am asking for it here, so the "do not spawn agents unless asked" default does not apply. Each agent runs on the cheapest model that does the job well.
-
-- `search` (Haiku): broad repo lookups, returns paths and `file:line` only.
-- `audit` (Haiku): check a diff and run tests before a commit or PR.
-- `script-writer` (Opus): new scripts, rewrites and hook scripts.
-- `code-reviewer` (Opus): careful review of a diff or PR before merge. Review only.
-- `pr-shepherd` (Haiku): branch to open PR, then CI state.
-- `ci-debugger` (Sonnet): root cause of a failed pipeline. Read-only.
-- `renovate-triage` (Sonnet): sort Renovate PRs into safe or needs a look.
-- `shell-reviewer` (Sonnet): review bash and hook scripts. Review only.
-- `docs-sync` (Sonnet): after a change, check every README, instructions file and doc in the repo agrees. Works on any repo. Run before opening a PR.
-- `config-sync-checker` (Haiku): run before `claude-sync.sh pull` or `sync`.
-- `research` (Sonnet): sourced web and GET-only API lookups.
-
-Machine-specific agents live in the machine profile and are not listed here, but the standing request above covers them.
+This is my standing, explicit request to use subagents, and it covers every subagent I have defined, including machine-specific and project agents: check the agent list (`/agents`, or `~/.claude/agents/` and the project's `.claude/agents/`) and use any whose description matches the job, without asking me first. I am asking for it here, so the "do not spawn agents unless asked" default does not apply. Each agent runs on the cheapest model that does the job well. Run `docs-sync` before opening a PR and `config-sync-checker` before `claude-sync.sh pull` or `sync`.
 
 Planning stays in the main session, because it needs the whole conversation and a subagent would start cold. For a plan that needs repo exploration, send the lookups to `search` (Haiku), then write the plan yourself with the planning skills. There is no planning agent.
 

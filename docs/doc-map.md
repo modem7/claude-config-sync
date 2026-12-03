@@ -26,7 +26,7 @@ Which doc to update for each kind of change. Read it before opening a PR, then r
 
 | When you | Update |
 |---|---|
-| Add, remove, rename or change a shared agent | `docs/agents.md` (row and note), the agents paragraph in `README.public.md`, the list in `dot-claude/CLAUDE.md`. |
+| Add, remove, rename or change a shared agent | `docs/agents.md` (row and note), the agents paragraph in `README.public.md`, any mention of that agent in `dot-claude/CLAUDE.md`. |
 | Add, remove or change a profile agent | The profile's `NOTES.md`. If it overrides a shared agent, diff the two. |
 | Add or remove a skill | The skills paragraph in `README.public.md`, the profile `NOTES.md` for profile skills, and the whitelist in `claude_sync/publish.py`. |
 | Add or change a command, flag or env var | Usage text (`USAGE` in `claude_sync/cli.py` and `claude_sync/install.py`), the installer messages, the usage sections of both READMEs, `docs/runbook.md`, `docs/risks.md`, and the tests. |

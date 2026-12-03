@@ -406,7 +406,7 @@ Carry each repo's own deliberate lines (for example `dot-claude/** -text`) into 
 
 ## List what is installed but switched off
 
-Plugins, MCP servers, skills and agents that are not simply always on are recorded in `integrations.json` (repo root) in three buckets: **off until asked** (installed, disabled, enabled when you ask), **enabled per project**, and **uninstalled** (removed on purpose). Before anything is disabled, hidden or removed, Claude asks which bucket it belongs in and records it there. To see the state:
+Plugins, MCP servers, skills and agents that are not simply always on are recorded in `integrations.json` (repo root) in three buckets: **off until asked** (installed, disabled, enabled when you ask), **enabled per project**, and **uninstalled** (removed on purpose). Before anything is disabled, hidden or removed, Claude asks which bucket it belongs in and records it there. Entries whose note says they are switched in the app or claude.ai settings (such as connectors) cannot be toggled by `integration.py`, and `list_disabled.py` cannot confirm they are off. To see the state:
 
 ```bash
 python3 ~/claude-config/scripts/list_disabled.py          # text, one section per bucket, with enable hints
