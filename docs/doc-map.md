@@ -30,7 +30,7 @@ Which doc to update for each kind of change. Read it before opening a PR, then r
 | Add, remove or change a profile agent | The profile's `NOTES.md`. If it overrides a shared agent, diff the two. |
 | Add or remove a skill | The skills paragraph in `README.public.md`, the profile `NOTES.md` for profile skills, and the whitelist in `claude_sync/publish.py`. |
 | Add or change a command, flag or env var | Usage text (`USAGE` in `claude_sync/cli.py` and `claude_sync/install.py`), the installer messages, the usage sections of both READMEs, `docs/runbook.md`, `docs/risks.md`, and the tests. |
-| Change sync flow, branches, env vars or failure messages | `USAGE` in `claude_sync/cli.py`, the installer messages in `claude_sync/install.py`, both READMEs, `CLAUDE.md` "How it works" and Rules, `docs/runbook.md`, `docs/risks.md`, the tests, and a superseded note on the affected spec. |
+| Change sync flow, branches, env vars or failure messages | `USAGE` in `claude_sync/cli.py`, the installer messages in `claude_sync/install.py`, both READMEs, `CLAUDE.md` "How it works" and Rules, `docs/runbook.md`, `docs/risks.md`, the tests, a superseded note on the affected spec, and the sync-flow diagram (`docs/images/sync-flow.svg`, `sync-flow-dark.svg`, edited by hand) with its alt text in both READMEs. |
 | Change the cloud setup script or how a cloud session gets the sync repo | The "Claude Code on the web" section of both READMEs (identical text), `docs/runbook.md` ("Use the config in Claude Code on the web") and `docs/risks.md` (row 49). |
 | Change what is synced (`claude_sync/syncfiles.py`) | The synced-paths table in both READMEs, `docs/risks.md`, `docs/runbook.md`. |
 | Change profiles or overrides | The profile sections of both READMEs, `docs/runbook.md`, "How it works" in `CLAUDE.md`. |
@@ -52,6 +52,7 @@ Which doc to update for each kind of change. Read it before opening a PR, then r
 ## Twins that must stay in step
 
 - `README.md` and `README.public.md`.
+- `docs/images/sync-flow.svg` and `sync-flow-dark.svg`: same text and layout, colours only.
 - `dot-claude/CLAUDE.md` and `~/.claude/CLAUDE.md`.
 - A profile agent and the shared agent it overrides.
 - Each agent file and its row in `docs/agents.md`.

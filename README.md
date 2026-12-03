@@ -553,6 +553,11 @@ Switching never deletes anything. Going to `basic` leaves `memory/` in the repo 
 
 ## How a change travels
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sync-flow-dark.svg">
+  <img src="docs/images/sync-flow.svg" width="880" alt="Each machine's sync captures its live config, integrates the default branch, applies the result and pushes its own sync branch with a pull request. You merge the pull request, and other machines pick it up on their next sync.">
+</picture>
+
 1. You edit your config on **Machine A**.
 2. `sync` captures the change onto `sync/machine-a` and opens (or updates) a **pull request**.
 3. You **merge** the PR.
