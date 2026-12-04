@@ -11,7 +11,14 @@
 ![Dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)
 [![Built with Claude](https://img.shields.io/badge/built%20with-Claude-D97757?logo=claude&logoColor=white)](https://claude.com/claude-code)
 
-[Prerequisites](#prerequisites) • [Quick start](#quick-start) • [Remote sessions](#claude-code-on-the-web-remote-sessions) • [Make it work](#make-it-work) • [Commands](#commands) • [What syncs](#what-syncs) • [Per-machine tweaks](#per-machine-tweaks) • [Troubleshooting](#troubleshooting)
+| Get started | Day to day | Reference |
+|---|---|---|
+| [What is this?](#what-is-this) | [Commands](#commands) | [What syncs](#what-syncs) |
+| [How a change travels](#how-a-change-travels) | [Per-machine tweaks](#per-machine-tweaks) | [Sync tiers](#sync-tiers) |
+| [Prerequisites](#prerequisites) | [Remote sessions](#claude-code-on-the-web-remote-sessions) | [Secret scan at capture](#secret-scan-at-capture) |
+| [Quick start](#quick-start) | [Troubleshooting](#troubleshooting) | [Documentation](#documentation) |
+| [Make it work](#make-it-work) | [Good to know](#good-to-know) | [How this was built](#how-this-was-built) |
+| | | [Getting updates to this tool](#getting-updates-to-this-tool) |
 
 </div>
 
@@ -23,24 +30,59 @@ Claude Code keeps your personal setup in `~/.claude/` (instructions, settings, a
 
 This tool fixes that. A **private GitHub repo** holds the one true copy. A small Python program copies changes between that repo and each machine, and every change goes out as a **pull request** you review and merge. Nothing is ever pushed straight to your default branch.
 
-```mermaid
-flowchart LR
-    A["Machine A<br/>~/.claude"] -- "sync (PR)" --> R[("Your private repo")]
-    B["Machine B<br/>%USERPROFILE%\.claude"] -- "sync (PR)" --> R
-    R -- "pull after merge" --> A
-    R -- "pull after merge" --> B
-```
-
-## Features
+### Features
 
 - **Linux and Windows, with macOS expected to work.** Same commands everywhere (`.sh` shims on Linux and macOS, `.cmd` shims on Windows). CI runs on Linux and Windows only.
-- **Pull-request based.** Each machine gets its own `sync/<hostname>` branch and PR. You merge; other machines pick it up on their next sync.
+- **[Pull-request based](#how-a-change-travels).** Each machine gets its own `sync/<hostname>` branch and PR. You merge; other machines pick it up on their next sync.
 - **Automatic.** Hooks run a sync at the start and end of every Claude Code session.
-- **Safe by default.** The first-time bootstrap deletes nothing local-only, credentials are never synced, and every failure says what went wrong and what to do.
-- **Claude Code on the web.** `claude-sync.sh remote` in the environment's setup script gives remote sessions your config. See [Remote sessions](#claude-code-on-the-web-remote-sessions).
-- **Per-machine tweaks.** Overrides for `settings.json` and profiles for agents, hooks, skills and `CLAUDE.md`, so one box can differ without forking everything.
-- **Self-diagnosing.** `doctor` finds a stuck sync and `doctor remediate` fixes what is safe to fix.
+- **Safe by default.** The first-time bootstrap deletes nothing local-only, credentials are never synced, [likely secrets are held back](#secret-scan-at-capture), and every failure says what went wrong and what to do.
+- **[Claude Code on the web](#claude-code-on-the-web-remote-sessions).** `claude-sync.sh remote` in the environment's setup script gives remote sessions your config.
+- **[Per-machine tweaks](#per-machine-tweaks).** Overrides for `settings.json` and profiles for agents, hooks, skills and `CLAUDE.md`, so one box can differ without forking everything.
+- **[Self-diagnosing](#troubleshooting).** `doctor` finds a stuck sync and `doctor remediate` fixes what is safe to fix.
 - **No dependencies.** Python standard library only.
+
+## How a change travels
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sync-flow-dark.svg">
+  <img src="docs/images/sync-flow.svg" width="880" alt="Each machine's sync captures its live config, integrates the default branch, applies the result and pushes its own sync branch with a pull request. You merge the pull request, and other machines pick it up on their next sync.">
+</picture>
+
+1. You edit your config on **Machine A**.
+2. `sync` captures the change onto `sync/machine-a` and opens (or updates) a **pull request**.
+3. You **merge** the PR.
+4. **Machine B** gets it on its next `sync` or `pull`. Machine A drops its branch on its next sync.
+
+Sessions do steps 2 and 4 for you through the `SessionStart` and `SessionEnd` hooks. If a sync fails, the hooks log it to `~/.claude/claude-config-sync.log` and show "claude-config sync failed" without breaking your session. Each hook run ends its log entry with a result line (`claude-sync-hook: SessionEnd exit=1 <UTC time>`).
+
+A third `SessionStart` hook runs `claude-sync.sh status --line --json`. It shows one line to you and to Claude when something needs attention, and nothing when all is well. It speaks up when:
+
+- the last hook sync failed (so a failed `SessionEnd` sync is not missed);
+- the offline part of `doctor` finds a problem;
+- this machine's sync PR has waited more than `CLAUDE_SYNC_PR_DAYS` days (default 3);
+- the sync tier changed.
+
+It reads only local state (no fetch, no `gh`, no lock) and takes well under a second. The session's hooks run side by side, so the line describes the state before that session's own sync.
+
+<details>
+<summary><b>How the status line reaches you and Claude</b></summary>
+
+Plain hook stdout reaches only Claude, so the hook prints a JSON object: `systemMessage` shows the line to you and `hookSpecificOutput.additionalContext` gives it to Claude (checked against the [hooks docs](https://code.claude.com/docs/en/hooks)).
+
+</details>
+
+<details>
+<summary><b>More detail on the sync branch</b></summary>
+
+- Each machine has one branch, `sync/<hostname>`, holding everything captured that is not merged yet, as a single commit on top of the default branch.
+- Every `sync` rebuilds that commit and force-pushes **only that branch** (with a lease). Nothing auto-merges.
+- While a PR is pending the clone stays on the default branch, but its working tree shows this machine's pending state, so `git status` lists pending changes. That is expected.
+- Do not `git stash`, `git reset --hard` or `git commit` in the clone while a PR is pending, or the next sync may push a PR that drops files.
+- `sync`, `push`, `bootstrap`, `override add|remove`, `profile use|copy`, `tier basic|full` and `machine NAME` (except `show`) need `gh` logged in for the push guard (see [Prerequisites](#prerequisites)). Without it, nothing new is pushed. When there is something to push or a PR to confirm, the command exits non-zero. Every one except `push` still applies the config. If an earlier run pushed the branch but could not confirm its PR, it prints the `gh pr create` command to run by hand.
+- Two runs at once (one session's end, another's start) are kept apart by an OS lock in the clone's `.git`, on Linux, macOS and Windows. A run waits `CLAUDE_SYNC_LOCK_WAIT` seconds, then fails.
+- If you only use the clone to develop the tool on a feature branch, `sync` prints `sync SKIPPED` and exits 0 rather than committing your config onto it.
+
+</details>
 
 ## Prerequisites
 
@@ -207,7 +249,7 @@ Use this if you would rather run each step yourself, or Option A does not work o
 <details>
 <summary><b>Show the manual steps</b></summary>
 
-### 1. Make your own private repo
+#### 1. Make your own private repo
 
 This tool syncs *your* personal config, so it needs *your* repo. Do not point it at this one.
 
@@ -222,7 +264,7 @@ This repo is a **template**, so your copy starts with a clean history and stays 
 
 Do not **fork** it: GitHub keeps a fork of a public repo public, and this tool syncs your personal config.
 
-### 2. Install on your first machine
+#### 2. Install on your first machine
 
 Log in to `gh` first (see [Prerequisites](#prerequisites)). `gh repo clone` uses whichever of HTTPS or SSH you chose there. The tool reads your repo's URL from the clone's `origin`, so the commands below pass it on for you.
 
@@ -266,11 +308,11 @@ The installer asks one question: the **primary folder you run `claude` from** on
 
 Then it runs a one-time **bootstrap**: it adopts what is already in your repo, then contributes anything unique to this machine. Nothing local gets deleted and nothing shared gets overwritten.
 
-### 3. Merge the pull request
+#### 3. Merge the pull request
 
 The bootstrap opens a PR from `sync/<hostname>`. Review it, merge it, and your repo now holds your setup.
 
-### 4. Add the next machine
+#### 4. Add the next machine
 
 Run the same install steps on the next machine (same repo URL). It adopts your merged config. After that, everything is automatic.
 
@@ -278,98 +320,6 @@ Run the same install steps on the next machine (same repo URL). It adopts your m
 > Run the installer with your **system** Python, not from a virtualenv or `uv run`. Its pip step installs into whichever Python runs it.
 
 </details>
-
-## Claude Code on the web (remote sessions)
-
-Claude Code on the web (and any other cloud session) starts in a fresh container with an empty `~/.claude`. Do **not** run the installer there: it would push a new `sync/<hostname>` branch for every container. Use `claude-sync.sh remote` instead. It applies the config from the sync repo the platform already checked out, and never fetches, pushes, opens a PR, or needs `gh`.
-
-### Set it up
-
-Open the **Edit environment** screen: on claude.ai/code, or in the Claude app, open the environment menu in a session's title bar, then **Edit**. For a private sync repo you need an environment with a **Repositories** list (the Default one has none; see step 2 below). The fields, top to bottom:
-
-| Field | What to do for this tool |
-|---|---|
-| **Name** | Name it after your sync repo. |
-| **Network access** | Leave it on **Full**. `--plugins` and `--tools` download from GitHub and package registries; with a limited level, allow those hosts or the installs fail. |
-| **Setup script** | Paste the script below. It is a bash script that runs once when a new session starts, before Claude Code launches. **Choose file** loads a script from a file instead of pasting; pasting is easier on a phone. |
-| **Environment variables** | Optional. Only for a named cloud machine (see "Give the cloud machine its own config"). The setup script cannot read these, so it never relies on them. |
-
-Paste this into **Setup script**. Change `OWNER/REPO` on the `SYNC_REPO` line to your sync repo:
-
-```bash
-#!/bin/bash
-# Apply the synced Claude config in this fresh container. The sync repo is the
-# checkout that has a machines/ folder. If the session did not include it, try to
-# clone it (this only works for a public repo). Always exits 0 so a problem never
-# blocks the session, but every problem prints a WARNING line.
-SYNC_REPO="OWNER/REPO"
-find_sync() {
-  for d in */; do
-    if [ -f "${d}claude-sync.sh" ] && [ -d "${d}machines" ]; then
-      echo "${d%/}"
-      return 0
-    fi
-  done
-  return 1
-}
-
-dir=$(find_sync) || true
-if [ -z "$dir" ]; then
-  echo "No sync repo checkout in $(pwd); cloning ${SYNC_REPO}" >&2
-  if timeout 120 git clone --depth 50 "https://github.com/${SYNC_REPO}.git" sync-repo >&2; then
-    dir=sync-repo
-  else
-    echo "WARNING: could not clone ${SYNC_REPO} (a private repo cannot be cloned here)." >&2
-    echo "WARNING: agents, skills and CLAUDE.md were NOT applied." >&2
-    echo "WARNING: list the repo under Repositories in the environment settings." >&2
-  fi
-fi
-
-if [ -n "$dir" ]; then
-  (cd "$dir" && CLAUDE_SYNC_REMOTE=1 CLAUDE_SYNC_HOSTNAME=cloud \
-    timeout 600 ./claude-sync.sh remote --plugins --tools) \
-    || echo "WARNING: claude-sync remote failed in ${dir}: config NOT applied" >&2
-fi
-exit 0
-```
-
-Then:
-
-1. Check the script still starts with `#!/bin/bash`, and tap **Save changes**.
-2. **Get the sync repo into every session.** The setup script runs in the folder that holds the session's checkouts. It cannot read your saved secrets, so it cannot clone a private repo itself.
-   - **Private sync repo (the normal case):** if the environment has a **Repositories** list, add the sync repo there. The platform then checks it out in every session on that environment, even one started with no repo ticked, so there is nothing to select each time. The new-session repo picker takes more than one repo, so you can still tick the sync repo yourself next to the project you are working on. Without the list or a ticked repo the config is not applied, and the script only prints a `WARNING` line. The Default environment has no such list, so make a new environment for this.
-   - **Public sync repo (for example a fork of the public template):** nothing more is needed. The script clones it when the session did not include it. Listing it under Repositories is still the more reliable route; the clone is a backstop.
-3. In the new session, check that `~/.claude/CLAUDE.md` and `~/.claude/agents/` are there (run `ls ~/.claude`, or ask Claude to). If they are missing, run `ls -d */` to see whether the sync repo was checked out.
-4. Sessions that were already running keep the old script; only new ones run the saved one. If you change the script later, save it and start another new session to try it.
-
-The script is safe to paste as it is: it finds the sync repo by its `machines/` folder, always exits 0 so it cannot stop a session from starting, prints a `WARNING` line for each thing that goes wrong (clone failed, `remote` failed), gives the installs ten minutes (`timeout 600`) so a hung download cannot hold the session up, and applies the config before it installs anything. `remote` takes only `--plugins` and `--tools`; any other word prints its usage, and the script's `exit 0` hides that failure unless you read the `WARNING` line. `CLAUDE_SYNC_REMOTE=1` is what tells `remote` it is in a cloud session; `remote` refuses to run without it on a machine you own, where it would replace your config with the `cloud` machine's.
-
-**Agents in cloud sessions.** On some plans a new session may not start subagents unless asked. The synced `CLAUDE.md` has a standing request that tells Claude to use your defined agents without asking. Its effect on that default is untested, but it worked in trial sessions, so check that file is in place (step 3) if an agent such as `script-writer` is not used.
-
-### How it fits together
-
-- `remote` runs as a machine called `cloud`, on the `basic` tier (everything except memory, which is keyed to a project path that differs per container). It writes `machines/cloud.conf` with `TIER=basic` when the repo has none, without committing it, and needs no git identity. It applies the checkout as it was cloned, normally the default branch when the session started, so a change merged in a PR shows up in the next new session.
-- It is **one-way**. Edits made inside a remote session are not captured. Change shared config on a machine you own, or in a PR on the sync repo.
-- **Opt-in installs.** `--plugins` runs `doctor install-plugins --yes` after the apply: the `claude plugin marketplace add` and `claude plugin install` commands for what `settings.json` enables and the container lacks. Each fetches third-party code from the source named, which is why it is off unless you pass it. With `PLUGINS=full` in `machines/<hostname>.conf` (or `claude-sync.sh machine NAME plugins full`), `sync`, `pull` and `remote` run the same install with `--yes` after every apply, quietly when nothing is missing, so every plugin `settings.json` enables is installed without a command. It installs nothing else, a failure only prints a warning (the config is already applied), and the default is `off`. Because the list comes from a synced file, turn it on only for machines whose config repo you trust. `--tools` installs `gh` (if missing) and `ccusage`; the Python packages for the agent-memory plugin are not part of it. A failed `--plugins` step leaves the applied config in place and fails the run; `--tools` problems only print a warning.
-- **Not carried over:** credentials and MCP server logins.
-- **A cloud session is told apart from a machine you own** by Claude Code's `CLAUDE_CODE_REMOTE=true` (or `CLAUDE_SYNC_REMOTE=1`; `CLAUDE_SYNC_REMOTE=0` turns it off). There, `sync` and `pull` run as `remote`, and `push`, `bootstrap`, `override`, `profile`, `tier`, `machine` (except `machine NAME show`) and the installer are refused, so nothing is ever pushed. That makes the synced session hooks safe in a container too, and one `settings.json` work everywhere. The script names `remote` itself because that variable may not be set while it runs.
-
-### Give the cloud machine its own config
-
-The cloud machine is a machine like any other: `machines/cloud.conf` holds its tier, profile and (optionally) `PLUGINS=full`, and `machines/cloud.settings.json` is its settings override, which is also how its plugins are chosen. Edit them from any machine you own with `machine`, which goes through your usual sync PR:
-
-```bash
-claude-sync.sh machine cloud show                                   # tier, profile, overrides
-claude-sync.sh machine cloud plugin disable heavy-plugin@some-market # not on this machine
-claude-sync.sh machine cloud plugin enable  extra@some-market        # only on this machine
-claude-sync.sh machine cloud plugin inherit heavy-plugin@some-market # follow the shared setting again
-claude-sync.sh machine cloud override set .model '"haiku"'          # any other settings key
-claude-sync.sh machine cloud plugins full                           # install every enabled plugin on each session
-claude-sync.sh machine cloud tier full /absolute/path               # opt in to memory (see Sync tiers)
-claude-sync.sh machine cloud profile use my-profile                 # follow machines/my-profile/
-```
-
-Each change waits for its PR to be merged. Repeating a change changes nothing, and `show` never changes anything. A name that is neither `cloud`/`cloud-...`, an existing machine nor an existing profile is refused as a likely typo. If the machine follows a profile that other machines share, `plugin` and `override` refuse and name it, because the change would reach all of them: run `machine PROFILE ...` to change the profile on purpose, or `machine NAME profile use NAME` to give the machine its own. For a separate config per environment (say one for a Rust project), give each environment its own name: put `CLAUDE_SYNC_HOSTNAME=cloud-rust` in the script line and in the environment's **Environment variables**, then run `machine cloud-rust ...`. The name in the script line is the one that counts while the script runs; the environment variable is what the session's hooks see.
 
 ## Make it work
 
@@ -444,7 +394,7 @@ Everything goes through one entry point. On Linux and macOS it is `claude-sync.s
 | `sync` | **The default.** Capture local changes, bring in the default branch, apply, push and open or update this machine's PR. |
 | `push` | Capture and push this machine's changes and open or update its PR. Does not apply. |
 | `pull` | Bring in the default branch (keeping this machine's unmerged changes) and apply it. |
-| `remote [--plugins] [--tools]` | For a throwaway cloud session (see [Remote sessions](#claude-code-on-the-web-remote-sessions)): applies the checkout as it is, as machine `cloud` on the basic tier. Never fetches or pushes. `--plugins` and `--tools` opt in to installing plugins, `gh` and `ccusage`; `PLUGINS=full` on the cloud machine installs the plugins too. |
+| `remote [--plugins] [--tools]` | For a throwaway cloud session (see [Remote sessions](#claude-code-on-the-web-remote-sessions)): applies the checkout as it is, as machine `cloud` on the basic tier. Never fetches or pushes. `--plugins` and `--tools` opt in to installing plugins, `gh` and `ccusage`; `PLUGINS=full` on the cloud machine installs the plugins too (see [Sync tiers](#sync-tiers)). |
 | `bootstrap` | The one-time first sync that `install` runs for you. |
 | `doctor` | Check for a stuck sync, list plugins to install, report MCP servers, and secret-scan the new or changed live files capture would take. Report only; it changes nothing. |
 | `doctor remediate` | Check, and fix what is safe to fix. Never installs plugins itself (its retry sync does when `PLUGINS=full`). |
@@ -477,6 +427,9 @@ Everything goes through one entry point. On Linux and macOS it is `claude-sync.s
 
 ### Running the Python directly
 
+<details>
+<summary><b>Show the Python equivalents</b></summary>
+
 The shims are thin wrappers. These are equivalent, and handy in scripts:
 
 | Shim | Python equivalent |
@@ -489,9 +442,14 @@ The shims are thin wrappers. These are equivalent, and handy in scripts:
 
 Run these from the clone folder, or put it on `PYTHONPATH`.
 
+</details>
+
 ### Settings (environment variables)
 
 You rarely need these.
+
+<details>
+<summary><b>Show the variables</b></summary>
 
 | Variable | Purpose |
 |---|---|
@@ -507,8 +465,10 @@ You rarely need these.
 | `CLAUDE_SYNC_HOSTNAME` | Override the machine name used for `sync/<hostname>`. |
 | `CLAUDE_SYNC_REMOTE` | `1` treats this as a throwaway cloud session, `0` as a machine you own. Unset: Claude Code's `CLAUDE_CODE_REMOTE=true` decides. |
 | `CLAUDE_SYNC_PR_DAYS` | Days this machine's sync PR may wait before `status --line` mentions it (default 3, a whole number; 0 turns that check off). |
-| `CLAUDE_SYNC_WARN_FILE_MB` | Capture warns about a file bigger than this many MiB (default 1). See "Secret scan at capture" under [What syncs](#what-syncs). |
+| `CLAUDE_SYNC_WARN_FILE_MB` | Capture warns about a file bigger than this many MiB (default 1). See [Secret scan at capture](#secret-scan-at-capture). |
 | `CLAUDE_SYNC_MAX_FILE_MB` | Capture holds back a file bigger than this many MiB (default 10). |
+
+</details>
 
 ## What syncs
 
@@ -529,56 +489,53 @@ On Windows `~` means `%USERPROFILE%`.
 `rules/`, `commands/` and `keybindings.json` are shared by every machine; profiles do not cover them. A machine without them skips them on capture, so the repo copy is kept.
 They are synced but are not part of this template: the public mirror never ships the maintainer's copies, so your repo starts without them.
 
-**Never synced:** `.credentials.json`, `~/.claude.json` (except the opt-in merge of its `mcpServers` key, `MCP_SYNC=on`, see below), plugin caches, and any session, task or security state.
+**Never synced:** `.credentials.json`, `~/.claude.json` (except the opt-in merge of its `mcpServers` key, `MCP_SYNC=on`, see [MCP servers (opt-in sync)](#mcp-servers-opt-in-sync)), plugin caches, and any session, task or security state.
 
-**Apply backups:** before `sync`, `pull`, `bootstrap` or `doctor remediate` overwrites or deletes a local file whose bytes differ from what it ends up with, the old file is copied to `~/.claude/.claude-sync-backups/<UTC time>/`, under its path in `~/.claude` (files from `~/.agents` go under `.agents/`). A run that changes nothing makes no folder. The newest 10 are kept (`CLAUDE_SYNC_BACKUPS`). The folder is local only (mode 0700 on Linux and macOS), is never captured, committed or published, and may hold copies of secrets from synced files. Restore steps are in [`docs/runbook.md`](docs/runbook.md).
+### Apply backups
 
-**Secret scan at capture:** before each commit, capture scans the files it added or changed for well-known token shapes (GitHub, `sk-` style, AWS, Slack, JWT), private key blocks, `Authorization: Bearer` and long values under `password`/`secret`/`token`/`api_key` names, and checks their size (warning over `CLAUDE_SYNC_WARN_FILE_MB`, default 1; refused over `CLAUDE_SYNC_MAX_FILE_MB`, default 10). A refused file is held back, never committed, and named with its line and rule only. `sync` then commits the clean files locally and exits 1 without pushing, pulling or applying, so this machine stops receiving other machines' changes until the file is fixed or allow-listed in `machines/<hostname>.secretscan-allow` (`path:RULE` or `path:LINE:RULE`; never published). `push` and `bootstrap` still push the clean part, then exit 1. The session hooks still exit 0. `doctor` reports the same hits as warnings without changing its exit code. It is a net, not a guarantee: it misses secrets in unknown shapes and anything already committed. See `docs/runbook.md`, "Secret scan at capture", and `docs/risks.md`, row 51.
+Before `sync`, `pull`, `bootstrap` or `doctor remediate` overwrites or deletes a local file whose bytes differ from what it ends up with, the old file is copied to `~/.claude/.claude-sync-backups/<UTC time>/`.
+
+- Each file goes under its path in `~/.claude` (files from `~/.agents` go under `.agents/`).
+- A run that changes nothing makes no folder.
+- The newest 10 are kept (`CLAUDE_SYNC_BACKUPS`).
+- The folder is local only (mode 0700 on Linux and macOS), is never captured, committed or published, and may hold copies of secrets from synced files.
+
+Restore steps are in [`docs/runbook.md`](docs/runbook.md).
+
+### Secret scan at capture
+
+Before each commit, capture scans the files it added or changed. It is a net, not a guarantee: it misses secrets in unknown shapes and anything already committed.
+
+- **What it looks for:** well-known token shapes (GitHub, `sk-` style, AWS, Slack, JWT), private key blocks, `Authorization: Bearer` and long values under `password`/`secret`/`token`/`api_key` names.
+- **Size:** a warning over `CLAUDE_SYNC_WARN_FILE_MB` (default 1); refused over `CLAUDE_SYNC_MAX_FILE_MB` (default 10).
+- **A refused file** is held back, never committed, and named with its line and rule only.
+- **`sync`** then commits the clean files locally and exits 1 without pushing, pulling or applying, so this machine stops receiving other machines' changes until the file is fixed or allow-listed.
+- **False positives** go in `machines/<hostname>.secretscan-allow` (`path:RULE` or `path:LINE:RULE`; never published).
+- **`push` and `bootstrap`** still push the clean part, then exit 1. The session hooks still exit 0.
+- **`doctor`** reports the same hits as warnings without changing its exit code.
+
+See `docs/runbook.md`, "Secret scan at capture", and `docs/risks.md`, row 51.
 
 > [!WARNING]
 > Hook scripts run automatically (they are wired up through `settings.json`). A merged change to `dot-claude/hooks/` takes effect on every machine at its next sync. Review hook changes in the PR like any other code.
 
 ### Sync tiers
 
-Each machine has a tier, set by `TIER=` in `machines/<hostname>.conf` (an optional `MCP_SYNC=on` line there also turns on the MCP server sync, full tier only; an optional `PLUGINS=full` line installs the plugins `settings.json` enables after each sync, pull and remote):
+Each machine has a tier, set by `TIER=` in `machines/<hostname>.conf`:
 
 | Tier | Syncs | Installer adds |
 |---|---|---|
-| `full` (the default) | everything above, memory included | `gh`, the Python packages, `ccusage` |
+| `full` (the default) | everything in the [What syncs](#what-syncs) table, memory included | `gh`, the Python packages, `ccusage` |
 | `basic` | `CLAUDE.md`, `settings.json`, agents, hooks and skills, with profiles and overrides | `gh` only |
 
-Pick one with `install.sh --tier basic` on a new machine, or change it later with `claude-sync.sh tier basic` or `claude-sync.sh tier full` (it goes out in this machine's PR). A basic machine needs no project path; `tier full` needs one once (it refuses, changing nothing, until you give `tier full /absolute/path`) if the `.conf` has none (`claude-sync.sh tier full /absolute/path`).
+Pick one with `install.sh --tier basic` on a new machine, or change it later with `claude-sync.sh tier basic` or `claude-sync.sh tier full` (it goes out in this machine's PR). A basic machine needs no project path. If the `.conf` has none, `tier full` refuses, changing nothing, until you give one once: `claude-sync.sh tier full /absolute/path`.
 
 Switching never deletes anything. Going to `basic` leaves `memory/` in the repo and the local memory folder exactly as they are, and keeps installed tools. Going back to `full` merges memory in without deleting: the repo's copy wins a same-named file (the local one is kept under `~/.claude/.claude-sync-memory-backup/`), and the next sync adds this machine's own memory files to its PR. On `basic`, `doctor` warns if `settings.json` enables an agent-memory plugin, since its Python packages are not installed.
 
-## How a change travels
+Two other optional lines in the same file:
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sync-flow-dark.svg">
-  <img src="docs/images/sync-flow.svg" width="880" alt="Each machine's sync captures its live config, integrates the default branch, applies the result and pushes its own sync branch with a pull request. You merge the pull request, and other machines pick it up on their next sync.">
-</picture>
-
-1. You edit your config on **Machine A**.
-2. `sync` captures the change onto `sync/machine-a` and opens (or updates) a **pull request**.
-3. You **merge** the PR.
-4. **Machine B** gets it on its next `sync` or `pull`. Machine A drops its branch on its next sync.
-
-Sessions do steps 2 and 4 for you through the `SessionStart` and `SessionEnd` hooks. If a sync fails, the hooks log it to `~/.claude/claude-config-sync.log` and show "claude-config sync failed" without breaking your session. Each hook run ends its log entry with a result line (`claude-sync-hook: SessionEnd exit=1 <UTC time>`).
-
-A third `SessionStart` hook runs `claude-sync.sh status --line --json`. It shows one line to you and to Claude, and nothing when all is well, when: the last hook sync failed (so a failed `SessionEnd` sync is not missed), the offline part of `doctor` finds a problem, this machine's sync PR has waited more than `CLAUDE_SYNC_PR_DAYS` days (default 3), or the sync tier changed. It reads only local state (no fetch, no `gh`, no lock) and takes well under a second. Plain hook stdout reaches only Claude, so the hook prints a JSON object: `systemMessage` shows the line to you and `hookSpecificOutput.additionalContext` gives it to Claude (checked against the [hooks docs](https://code.claude.com/docs/en/hooks)). The session's hooks run side by side, so the line describes the state before that session's own sync.
-
-<details>
-<summary><b>More detail on the sync branch</b></summary>
-
-- Each machine has one branch, `sync/<hostname>`, holding everything captured that is not merged yet, as a single commit on top of the default branch.
-- Every `sync` rebuilds that commit and force-pushes **only that branch** (with a lease). Nothing auto-merges.
-- While a PR is pending the clone stays on the default branch, but its working tree shows this machine's pending state, so `git status` lists pending changes. That is expected.
-- Do not `git stash`, `git reset --hard` or `git commit` in the clone while a PR is pending, or the next sync may push a PR that drops files.
-- `sync`, `push`, `bootstrap`, `override add|remove`, `profile use|copy`, `tier basic|full` and `machine NAME` (except `show`) need `gh` logged in. Without it, nothing new is pushed, because the tool cannot check that `origin` is private. When there is something to push or a PR to confirm, the command exits non-zero. Every one except `push` still applies the config. If an earlier run pushed the branch but could not confirm its PR, it prints the `gh pr create` command to run by hand.
-- Two runs at once (one session's end, another's start) are kept apart by an OS lock in the clone's `.git`, on Linux, macOS and Windows. A run waits `CLAUDE_SYNC_LOCK_WAIT` seconds, then fails.
-- If you only use the clone to develop the tool on a feature branch, `sync` prints `sync SKIPPED` and exits 0 rather than committing your config onto it.
-
-</details>
+- **`MCP_SYNC=on`** turns on the MCP server sync (full tier only). See [MCP servers (opt-in sync)](#mcp-servers-opt-in-sync).
+- **`PLUGINS=full`** (or `claude-sync.sh machine NAME plugins full`): `sync`, `pull` and `remote` run the same install as `remote --plugins` (`doctor install-plugins`) with `--yes` after every apply, quietly when nothing is missing, so every plugin `settings.json` enables is installed without a command. It installs nothing else, a failure only prints a warning (the config is already applied), and the default is `off`. Because the list comes from a synced file, turn it on only for machines whose config repo you trust.
 
 ## Per-machine tweaks
 
@@ -628,13 +585,19 @@ A rebuilt machine with the **same hostname** just works, because its config and 
 
 ### Off until asked: keep tools installed, not loaded
 
-Every enabled plugin, MCP server and skill adds tokens to every session. `integrations.json` at the repo root records the ones you keep installed but switched off, in three buckets (copy `integrations.example.json` to `integrations.json` to start; without the file, everything found disabled is just listed as unclassified):
+Every enabled plugin, MCP server and skill adds tokens to every session. `integrations.json` at the repo root records the ones you keep installed but switched off, in three buckets:
 
 - **Off until asked**: installed and disabled. You tell Claude you want one ("you have access to Home Assistant") and Claude enables it, then tells you it loads in a new session. Entries whose note says they are switched in the app or claude.ai settings (such as connectors) are the exception: you toggle those yourself.
 - **Enabled per project**: on only in the listed projects (matched by folder name, so the same entry works on Linux and Windows).
 - **Uninstalled**: removed on purpose, kept on the list so it is not reinstalled by accident.
 
-The registry is shared by every machine, because it syncs with the repo. The live settings (`~/.claude/settings.json`, `~/.claude.json`, `~/.claude/skills-disabled/`) are per machine, so each machine compares its own state against the registry. An entry can name the `machines` it applies to; on a machine where the item is not installed it shows as "not present here", not as an error.
+Copy `integrations.example.json` to `integrations.json` to start; without the file, everything found disabled is just listed as unclassified.
+
+Across machines:
+
+- The registry is shared by every machine, because it syncs with the repo.
+- The live settings (`~/.claude/settings.json`, `~/.claude.json`, `~/.claude/skills-disabled/`) are per machine, so each machine compares its own state against the registry.
+- An entry can name the `machines` it applies to. On a machine where the item is not installed it shows as "not present here", not as an error.
 
 ```bash
 python3 ~/claude-config/scripts/list_disabled.py                          # what is off, by bucket, with enable hints
@@ -642,9 +605,145 @@ python3 ~/claude-config/scripts/integration.py enable mcp plex            # turn
 python3 ~/claude-config/scripts/integration.py disable plugin unifi-network@unifi-plugins
 ```
 
-On Windows run the same commands with `py -3` in place of `python3`. `integration.py` takes `plugin`, `mcp` or `skill` and a name, backs up the file it edits, refuses to write if a running session changed it meanwhile, never prints an MCP server's command, arguments or environment, and does not touch `integrations.json`. An MCP server must be defined in the project you name; one defined only at user scope is refused. The global `CLAUDE.md` tells Claude to ask which bucket a tool belongs in before it disables, hides or removes anything, and then to record the answer in the registry. Anything found disabled that is not in the registry is listed as unclassified. See `docs/runbook.md`, "List what is installed but switched off".
+On Windows run the same commands with `py -3` in place of `python3`. `integration.py`:
 
-**MCP servers (opt-in sync):** `doctor` lists the MCP servers in `~/.claude.json` (user scope and each project), with their transport, `integrations.json` bucket and whether they sync, and warns about literal credentials in their env, headers, args, url or command and about a `~/.claude.json` other users can read. It names only where a credential is, never its value, and never changes the exit code. Syncing the user-scope `mcpServers` is off by default: add `MCP_SYNC=on` to `machines/<hostname>.conf` (full tier only; the basic tier and any machine without the line never open `~/.claude.json`). Capture and apply then merge only the top-level `mcpServers` key through the private `mcp/servers.json`, which the public mirror never gets. Apply merges and never replaces: servers that are only local stay. A server is skipped, with one line naming the server and the place, never the value, if it holds a literal credential, is listed in the `off_until_asked` or `uninstalled` bucket of `integrations.json`, is listed with a `machines` list that does not include this host or profile, or has a `command` that is not a bare program name (a path, a `~` form or a Windows file name ending `.cmd`, `.exe`, `.bat`, `.ps1` or `.com`). Deletes are not propagated: removing a server on one machine does not remove it elsewhere. See `docs/runbook.md`, "MCP servers (opt-in sync)".
+- Takes `plugin`, `mcp` or `skill` and a name.
+- Backs up the file it edits, and refuses to write if a running session changed it meanwhile.
+- Never prints an MCP server's command, arguments or environment.
+- Does not touch `integrations.json`.
+- Refuses an MCP server defined only at user scope: it must be defined in the project you name.
+
+The global `CLAUDE.md` tells Claude to ask which bucket a tool belongs in before it disables, hides or removes anything, and then to record the answer in the registry. Anything found disabled that is not in the registry is listed as unclassified. See `docs/runbook.md`, "List what is installed but switched off".
+
+### MCP servers (opt-in sync)
+
+`doctor` lists the MCP servers in `~/.claude.json` (user scope and each project), with their transport, `integrations.json` bucket and whether they sync. It warns about literal credentials in their env, headers, args, url or command, and about a `~/.claude.json` other users can read. It names only where a credential is, never its value, and never changes the exit code.
+
+Syncing the user-scope `mcpServers` is off by default: add `MCP_SYNC=on` to `machines/<hostname>.conf` (full tier only; the basic tier and any machine without the line never open `~/.claude.json`). Then:
+
+- Capture and apply merge only the top-level `mcpServers` key through the private `mcp/servers.json`, which the public mirror never gets.
+- Apply merges and never replaces: servers that are only local stay.
+- Deletes are not propagated: removing a server on one machine does not remove it elsewhere.
+
+A server is skipped, with one line naming the server and the place (never the value), if it:
+
+- holds a literal credential;
+- is listed in the `off_until_asked` or `uninstalled` bucket of `integrations.json`;
+- is listed with a `machines` list that does not include this host or profile;
+- has a `command` that is not a bare program name (a path, a `~` form or a Windows file name ending `.cmd`, `.exe`, `.bat`, `.ps1` or `.com`).
+
+See `docs/runbook.md`, "MCP servers (opt-in sync)".
+
+## Claude Code on the web (remote sessions)
+
+Claude Code on the web (and any other cloud session) starts in a fresh container with an empty `~/.claude`. Do **not** run the installer there: it would push a new `sync/<hostname>` branch for every container. Use `claude-sync.sh remote` instead. It applies the config from the sync repo the platform already checked out, and never fetches, pushes, opens a PR, or needs `gh`.
+
+### Set it up
+
+Open the **Edit environment** screen: on claude.ai/code, or in the Claude app, open the environment menu in a session's title bar, then **Edit**. For a private sync repo you need an environment with a **Repositories** list (the Default one has none; see step 2 below). The fields, top to bottom:
+
+| Field | What to do for this tool |
+|---|---|
+| **Name** | Name it after your sync repo. |
+| **Network access** | Leave it on **Full**. `--plugins` and `--tools` download from GitHub and package registries; with a limited level, allow those hosts or the installs fail. |
+| **Setup script** | Paste the script below. It is a bash script that runs once when a new session starts, before Claude Code launches. **Choose file** loads a script from a file instead of pasting; pasting is easier on a phone. |
+| **Environment variables** | Optional. Only for a named cloud machine (see "Give the cloud machine its own config"). The setup script cannot read these, so it never relies on them. |
+
+Paste this into **Setup script**. Change `OWNER/REPO` on the `SYNC_REPO` line to your sync repo:
+
+```bash
+#!/bin/bash
+# Apply the synced Claude config in this fresh container. The sync repo is the
+# checkout that has a machines/ folder. If the session did not include it, try to
+# clone it (this only works for a public repo). Always exits 0 so a problem never
+# blocks the session, but every problem prints a WARNING line.
+SYNC_REPO="OWNER/REPO"
+find_sync() {
+  for d in */; do
+    if [ -f "${d}claude-sync.sh" ] && [ -d "${d}machines" ]; then
+      echo "${d%/}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+dir=$(find_sync) || true
+if [ -z "$dir" ]; then
+  echo "No sync repo checkout in $(pwd); cloning ${SYNC_REPO}" >&2
+  if timeout 120 git clone --depth 50 "https://github.com/${SYNC_REPO}.git" sync-repo >&2; then
+    dir=sync-repo
+  else
+    echo "WARNING: could not clone ${SYNC_REPO} (a private repo cannot be cloned here)." >&2
+    echo "WARNING: agents, skills and CLAUDE.md were NOT applied." >&2
+    echo "WARNING: list the repo under Repositories in the environment settings." >&2
+  fi
+fi
+
+if [ -n "$dir" ]; then
+  (cd "$dir" && CLAUDE_SYNC_REMOTE=1 CLAUDE_SYNC_HOSTNAME=cloud \
+    timeout 600 ./claude-sync.sh remote --plugins --tools) \
+    || echo "WARNING: claude-sync remote failed in ${dir}: config NOT applied" >&2
+fi
+exit 0
+```
+
+Then:
+
+1. Check the script still starts with `#!/bin/bash`, and tap **Save changes**.
+2. **Get the sync repo into every session.** The setup script runs in the folder that holds the session's checkouts. It cannot read your saved secrets, so it cannot clone a private repo itself.
+   - **Private sync repo (the normal case):** if the environment has a **Repositories** list, add the sync repo there. The platform then checks it out in every session on that environment, even one started with no repo ticked, so there is nothing to select each time. The new-session repo picker takes more than one repo, so you can still tick the sync repo yourself next to the project you are working on. Without the list or a ticked repo the config is not applied, and the script only prints a `WARNING` line. The Default environment has no such list, so make a new environment for this.
+   - **Public sync repo (for example a fork of the public template):** nothing more is needed. The script clones it when the session did not include it. Listing it under Repositories is still the more reliable route; the clone is a backstop.
+3. In the new session, check that `~/.claude/CLAUDE.md` and `~/.claude/agents/` are there (run `ls ~/.claude`, or ask Claude to). If they are missing, run `ls -d */` to see whether the sync repo was checked out.
+4. Sessions that were already running keep the old script; only new ones run the saved one. If you change the script later, save it and start another new session to try it.
+
+The script is safe to paste as it is. It:
+
+- finds the sync repo by its `machines/` folder;
+- always exits 0, so it cannot stop a session from starting;
+- prints a `WARNING` line for each thing that goes wrong (clone failed, `remote` failed);
+- gives the installs ten minutes (`timeout 600`), so a hung download cannot hold the session up;
+- applies the config before it installs anything.
+
+`remote` takes only `--plugins` and `--tools`; any other word prints its usage, and the script's `exit 0` hides that failure unless you read the `WARNING` line. `CLAUDE_SYNC_REMOTE=1` is what tells `remote` it is in a cloud session; `remote` refuses to run without it on a machine you own, where it would replace your config with the `cloud` machine's.
+
+**Agents in cloud sessions.** On some plans a new session may not start subagents unless asked. The synced `CLAUDE.md` has a standing request that tells Claude to use your defined agents without asking. Its effect on that default is untested, but it worked in trial sessions, so check that file is in place (step 3) if an agent such as `script-writer` is not used.
+
+### How it fits together
+
+- `remote` runs as a machine called `cloud`, on the `basic` tier: everything except memory, which is keyed to a project path that differs per container.
+  - It writes `machines/cloud.conf` with `TIER=basic` when the repo has none, without committing it, and needs no git identity.
+  - It applies the checkout as it was cloned, normally the default branch when the session started, so a change merged in a PR shows up in the next new session.
+- It is **one-way**. Edits made inside a remote session are not captured. Change shared config on a machine you own, or in a PR on the sync repo.
+- **Opt-in installs:**
+  - `--plugins` runs `doctor install-plugins --yes` after the apply: the `claude plugin marketplace add` and `claude plugin install` commands for what `settings.json` enables and the container lacks. Each fetches third-party code from the source named, which is why it is off unless you pass it. A failed `--plugins` step leaves the applied config in place and fails the run.
+  - `--tools` installs `gh` (if missing) and `ccusage`; the Python packages for the agent-memory plugin are not part of it. `--tools` problems only print a warning.
+  - `PLUGINS=full` on the machine runs the same plugin install after every apply, with no flag. See [Sync tiers](#sync-tiers).
+- **Not carried over:** credentials and MCP server logins.
+- **A cloud session is told apart from a machine you own** by Claude Code's `CLAUDE_CODE_REMOTE=true` (or `CLAUDE_SYNC_REMOTE=1`; `CLAUDE_SYNC_REMOTE=0` turns it off).
+  - There, `sync` and `pull` run as `remote`, and `push`, `bootstrap`, `override`, `profile`, `tier`, `machine` (except `machine NAME show`) and the installer are refused, so nothing is ever pushed.
+  - That makes the synced session hooks safe in a container too, and one `settings.json` work everywhere.
+  - The script names `remote` itself because that variable may not be set while it runs.
+
+### Give the cloud machine its own config
+
+The cloud machine is a machine like any other: `machines/cloud.conf` holds its tier, profile and (optionally) `PLUGINS=full`, and `machines/cloud.settings.json` is its settings override, which is also how its plugins are chosen. Edit them from any machine you own with `machine`, which goes through your usual sync PR:
+
+```bash
+claude-sync.sh machine cloud show                                   # tier, profile, overrides
+claude-sync.sh machine cloud plugin disable heavy-plugin@some-market # not on this machine
+claude-sync.sh machine cloud plugin enable  extra@some-market        # only on this machine
+claude-sync.sh machine cloud plugin inherit heavy-plugin@some-market # follow the shared setting again
+claude-sync.sh machine cloud override set .model '"haiku"'          # any other settings key
+claude-sync.sh machine cloud plugins full                           # install every enabled plugin on each session
+claude-sync.sh machine cloud tier full /absolute/path               # opt in to memory (see Sync tiers)
+claude-sync.sh machine cloud profile use my-profile                 # follow machines/my-profile/
+```
+
+- Each change waits for its PR to be merged. Repeating a change changes nothing, and `show` never changes anything.
+- A name that is neither `cloud`/`cloud-...`, an existing machine nor an existing profile is refused as a likely typo.
+- If the machine follows a profile that other machines share, `plugin` and `override` refuse and name it, because the change would reach all of them: run `machine PROFILE ...` to change the profile on purpose, or `machine NAME profile use NAME` to give the machine its own.
+- For a separate config per environment (say one for a Rust project), give each environment its own name: put `CLAUDE_SYNC_HOSTNAME=cloud-rust` in the script line and in the environment's **Environment variables**, then run `machine cloud-rust ...`. The name in the script line is the one that counts while the script runs; the environment variable is what the session's hooks see.
 
 ## Troubleshooting
 
@@ -652,17 +751,17 @@ On Windows run the same commands with `py -3` in place of `python3`. `integratio
 |---|---|
 | Not sure what is wrong | `claude-sync.sh doctor`, then `doctor remediate` to fix what is safe. |
 | A session starts with a `claude-config:` line | `status --line` found something; the line says what to do. It goes once that is fixed and a sync has run. |
-| `gh` not found or not logged in | Install it and run `gh auth login`. Until then every sync refuses to push, because it cannot check that `origin` is private. |
+| `gh` not found or not logged in | Install it and run `gh auth login`. Until then every sync refuses to push; see [Prerequisites](#prerequisites). |
 | Sync says "refusing to push" | `origin` is public, a template, or could not be checked. Point it at your own private, non-template repo; see [runbook](docs/runbook.md), "Sync refuses to push". |
 | `python3` / `py` not found, or "needs Python 3.12" | Install Python 3.12 or newer. On Windows the `py` launcher is best. |
-| Sync fails with "held back N file(s) from capture" | A changed file looks like it holds a secret, or is too large. The message names the file, line and rule (never the value). Fix the live file, or allow-list a false positive in `machines/<hostname>.secretscan-allow`, then sync again. Until then this machine neither pushes nor pulls on `sync`. See `docs/runbook.md`, "Secret scan at capture". |
+| Sync fails with "held back N file(s) from capture" | A changed file looks like it holds a secret, or is too large; the message names the file, line and rule (never the value). Fix the live file, or allow-list a false positive, then sync again. Until then this machine neither pushes nor pulls on `sync`. See [Secret scan at capture](#secret-scan-at-capture). |
 | Sync fails with "a real conflict" | Your pending changes and a merged change edited the same lines. The message says how to resolve or drop them. |
 | Settings on this machine never catch up | Check this machine's own sync PR is merged. Until then other machines do not have its changes. |
 | `sync SKIPPED` | The clone is not on its default branch. Switch back to it. |
 | Windows: pip install is refused | The installer retries once with `--user` by itself. |
 | Windows: `--repair` fails | Run `install.cmd --repair` from a prompt **outside** the clone (`cd /d %USERPROFILE%` first). |
 | Hook did not run on Linux after a Windows edit | `doctor` reports hooks committed without the exec bit; sync sets the bit on new hooks itself. |
-| Plugins show as enabled but are not installed (new or rebuilt machine) | `doctor` lists the `claude plugin marketplace add` and `claude plugin install` commands to run. It never runs them, and the exit code is unchanged. To run them, use `doctor install-plugins`: it shows them and asks first. To have every sync install them, set `PLUGINS=full` (see Opt-in installs). Plugin code is not synced, only `settings.json`. |
+| Plugins show as enabled but are not installed (new or rebuilt machine) | `doctor` lists the install commands; it never runs them, and the exit code is unchanged. `doctor install-plugins` runs them after asking first. `PLUGINS=full` makes every sync install them (see [Sync tiers](#sync-tiers)). Plugin code is not synced, only `settings.json`. |
 | A local edit was lost to `pull` or `sync` | Copy it back from the newest folder in `~/.claude/.claude-sync-backups/`; `doctor` names it when it finds drift. See `docs/runbook.md`. |
 | Something is badly broken | `install.sh --repair` (Windows: `install.cmd --repair`). It resets only this tool's own state, then sets up again. |
 
