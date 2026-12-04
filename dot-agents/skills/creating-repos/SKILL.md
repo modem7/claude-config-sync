@@ -12,7 +12,7 @@ DefaultRepo is a plain repo, not a GitHub template, so copy files rather than us
 ## Steps
 
 1. **Repo state.** `git -C ~/project/DefaultRepo pull --ff-only` and check `git status`. Check the target name is free: `gh repo view modem7/NAME`.
-2. **Confirm with the user before creating anything on GitHub:** name, one-line description, public or private, topics, and stack (none, Python, Node). State that the first commit goes straight to `master` because an empty repo has no base for a PR; every later change is a PR.
+2. **Confirm with the user before creating anything on GitHub:** name, one-line description, public or private, topics, and stack (none, Python, Node). State that the first commit goes straight to `master` because an empty repo has no base for a PR, that the user runs that one push themselves (step 7), and that every later change is a PR.
 3. **Create and clone:** `gh repo create modem7/NAME --public|--private --clone` into `~/project/NAME`.
 4. **Copy the baseline** from DefaultRepo, excluding `.git`: `rsync -a --exclude .git ~/project/DefaultRepo/ ~/project/NAME/`.
 5. **Customise** (the "Things to update" table in DefaultRepo's README is the authority; these are the usual edits):
@@ -26,8 +26,16 @@ DefaultRepo is a plain repo, not a GitHub template, so copy files rather than us
    - `.desloppify/` in `.gitignore`, if the copied one lacks it. Every GitHub repo gets it; ssc (subseacraft) repos are never on GitHub, so there is no exception to check for.
    - Ask whether to add `CLAUDE.md` / `AGENTS.md`. Only claude-config and claude-config-sync are "AI safe" by default; others get one only if the user wants it.
    - Stack extras are repo dependent; ask rather than assume. Python gets `pyproject.toml` via `uv init`, `requirements-dev.txt`/lockfile, a `ci.yml` workflow; Node gets `package.json` and a `ci.yml`.
-7. **First commit:** stage by name, commit "Initial commit from DefaultRepo", `git push -u origin master` on its own line (the branch guard blocks commands containing the word master alongside other flags). Commit message and any later PR body go in the scratchpad and are passed with `-F` / `--body-file`. No AI attribution lines.
-8. **Verify** and report each result:
+7. **First commit and hand-over:** stage by name and commit "Initial commit from DefaultRepo". Commit message and any later PR body go in the scratchpad and are passed with `-F` / `--body-file`. No AI attribution lines.
+
+   Do not run the first push: the branch guard (`branch-guard.sh`) blocks a push that names `master`, including this one, and has no exception for an empty repo. Give the user this command, with the real name filled in, to type and run in their own terminal themselves (do not send it through a terminal tool or any other tool), then wait for them to say it is done:
+
+   ```bash
+   git -C ~/project/NAME push -u origin master
+   ```
+
+   Never get round the guard: no reworded push command, no bare `git push` or `git push origin HEAD`, no `gh repo create --push`, no temporary branch renamed to `master`.
+8. **Verify** once the user has pushed (`git -C ~/project/NAME ls-remote --heads origin` lists `master`), and report each result:
    - `gh api repos/modem7/NAME --jq '{default_branch,private,delete_branch_on_merge}'`
    - Settings app applied: description and topics match `.github/settings.yml`, and labels match those in `modem7/.github`.
    - `git ls-files | git check-attr -a --stdin | grep "text eol=lf"` finds no unmatched files.
@@ -36,7 +44,7 @@ DefaultRepo is a plain repo, not a GitHub template, so copy files rather than us
 ## Never
 
 - Enable branch protection rules. The PR workflow plus the local push-guard hook cover it.
-- Push to the default branch after the initial commit.
+- Push to the default branch yourself, including the initial commit.
 - Create the GitHub repo before step 2 is confirmed.
 
 ## Quick reference
