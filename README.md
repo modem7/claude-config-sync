@@ -76,6 +76,7 @@ Plain hook stdout reaches only Claude, so the hook prints a JSON object: `system
 
 - Each machine has one branch, `sync/<hostname>`, holding everything captured that is not merged yet, as a single commit on top of the default branch.
 - Every `sync` rebuilds that commit and force-pushes **only that branch** (with a lease). Nothing auto-merges.
+- While a branch is pending, `sync` lists the files it adds or changes that can run or are binary (`.sh`, `.ps1`, `.cmd`, `.bat`, `.py`, a `#!` first line, a NUL byte in the first 8 KiB, or newly executable). The same list goes in the PR description, so check it before you merge. It only flags and never blocks. The description shows at most 50 files; the sync output shows them all.
 - While a PR is pending the clone stays on the default branch, but its working tree shows this machine's pending state, so `git status` lists pending changes. That is expected.
 - Do not `git stash`, `git reset --hard` or `git commit` in the clone while a PR is pending, or the next sync may push a PR that drops files.
 - `sync`, `push`, `bootstrap`, `override add|remove`, `profile use|copy`, `tier basic|full` and `machine NAME` (except `show`) need `gh` logged in for the push guard (see [Prerequisites](#prerequisites)). Without it, nothing new is pushed. When there is something to push or a PR to confirm, the command exits non-zero. Every one except `push` still applies the config. If an earlier run pushed the branch but could not confirm its PR, it prints the `gh pr create` command to run by hand.

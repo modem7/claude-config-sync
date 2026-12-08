@@ -94,10 +94,13 @@ def fake_home(tmp_path, monkeypatch) -> FakeHome:
 
 
 # A port of install_fake_gh's stub. Paths are relative to the script, so it
-# needs no env; FAKE_GH_AUTH_RC / FAKE_GH_CREATE_RC make those calls fail.
+# needs no env; FAKE_GH_AUTH_RC / FAKE_GH_CREATE_RC / FAKE_GH_VIEW_RC /
+# FAKE_GH_EDIT_RC make those calls fail. `pr view URL --json body` prints
+# state/body-<key> as JSON; `pr edit URL --body-file F` copies F there.
 # `gh api repos/...` answers "private" unless FAKE_GH_VISIBILITY is
 # public|template|internal|error|garbage, or FAKE_GH_PUBLIC names that repo.
 FAKE_GH_SCRIPT = r'''
+import json
 import os
 import re
 import shutil
@@ -178,6 +181,32 @@ def main(args):
         url = f"https://github.example/test/repo/pull/{n}"
         open_pr.write_text(url + "\n", encoding="utf-8", newline="\n")
         out(url)
+    elif cmd in ("pr view", "pr edit"):
+        # Takes the PR's URL, not --head: find its key from state/open-*.
+        url = args[2] if len(args) > 2 else ""
+        key = next(
+            (p.name[5:] for p in STATE.glob("open-*") if p.read_text(encoding="utf-8").strip() == url),
+            None,
+        )
+        if key is None:
+            err(f"fake gh: no open PR at {url}")
+            return 1
+        body_file = STATE / f"body-{key}"
+        if cmd == "pr view":
+            rc = int(os.environ.get("FAKE_GH_VIEW_RC", "0") or 0)
+            if rc:
+                err("GraphQL: Could not resolve to a PullRequest (viewing failed)")
+                return rc
+            # Real gh --json body prints a JSON object; \r survives in it.
+            body = body_file.read_bytes().decode("utf-8") if body_file.is_file() else ""
+            out(json.dumps({"body": body}))
+        else:
+            rc = int(os.environ.get("FAKE_GH_EDIT_RC", "0") or 0)
+            if rc:
+                err("GraphQL: Resource not accessible by integration (editing failed)")
+                return rc
+            shutil.copyfile(opts["--body-file"], body_file)
+            out(url)
     else:
         err("fake gh: unexpected call: " + " ".join(args))
         return 1
@@ -205,7 +234,10 @@ def fake_gh(tmp_path, monkeypatch) -> Path:
     script.write_text(FAKE_GH_SCRIPT.lstrip(), encoding="utf-8", newline="\n")
     monkeypatch.setenv("CLAUDE_SYNC_GH", str(script))
     monkeypatch.setenv("CLAUDE_SYNC_GH_REPO", "test/repo")
-    for knob in ("FAKE_GH_AUTH_RC", "FAKE_GH_CREATE_RC", "FAKE_GH_VISIBILITY", "FAKE_GH_PUBLIC", "GH_HOST"):
+    for knob in (
+        "FAKE_GH_AUTH_RC", "FAKE_GH_CREATE_RC", "FAKE_GH_VIEW_RC", "FAKE_GH_EDIT_RC",
+        "FAKE_GH_VISIBILITY", "FAKE_GH_PUBLIC", "GH_HOST",
+    ):  # fmt: skip
         monkeypatch.delenv(knob, raising=False)
     return script
 

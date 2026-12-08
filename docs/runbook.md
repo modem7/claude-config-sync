@@ -119,6 +119,13 @@ Put the file under `machines/<profile>/agents/`, `hooks/` or `skills/`, or add `
 
 `sync` puts this machine's changes on `sync/<hostname>` and opens a PR for it (it needs `gh`, logged in; `CLAUDE_SYNC_GH=<path>` picks the binary and `CLAUDE_SYNC_GH_REPO=owner/repo` the PR's repo when origin's URL doesn't show it (it must name the repo origin pushes to); `CLAUDE_SYNC_LOCK_WAIT=<seconds>` sets how long a second run waits for the lock; `CLAUDE_SYNC_BACKUPS=<n>` how many apply backups are kept, see "Restore a file from an apply backup"; `CLAUDE_SYNC_FLOCK` is gone, see `docs/python-port.md`). Review and merge the PR; every machine picks it up on its next `sync` or `pull`. Later syncs from the same machine update the same PR. If `gh` is missing or not logged in, or `origin` is public or a template, nothing is pushed: see "Sync refuses to push" below. (If the push worked but `gh pr create` failed, the error prints the command to run by hand.)
 
+**Check the flagged files before merging.** While a branch is pending, `sync` prints the files it adds or changes (against the default branch) that can run or are binary, with the reason for each, and keeps the same list in the PR description between `<!-- claude-sync:flags -->` and `<!-- /claude-sync:flags -->`. The description is added or refreshed when the branch next changes, so a PR opened before this feature has no list until then. Text outside those two lines is left alone, so you can edit the rest of the description; anything between them is overwritten. The description shows at most 50 files. It is a prompt to look, not a safety scan: a clean list does not mean the change is safe (a `settings.json` hook command, for example, is not listed).
+
+Two warnings can appear. Neither stops the sync:
+
+- `could not update the file list in the description of <url> ('gh pr view' failed)` (or `'gh pr edit' failed`): the description is stale. Read the sync output instead. Fix the `gh` error printed above it; the next sync tries again.
+- `could not list the new or changed executables and binaries on sync/<hostname>`: nothing was listed and the description was left as it was, so review the PR's file list yourself. The reason is in brackets, with any git error below.
+
 To drop a machine's pending changes instead: close the PR, delete the branch on GitHub, then on that machine:
 
 ```bash

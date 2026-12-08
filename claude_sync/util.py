@@ -1,4 +1,4 @@
-"""Shared helpers: the Fail error, redact(), and run(), the only way to start a child process."""
+"""Shared helpers: the Fail error, redact(), and run(), how a child process is started (gitflow._blob_head, which needs bytes, is the one exception)."""
 
 from __future__ import annotations
 

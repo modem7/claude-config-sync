@@ -18,7 +18,9 @@ Every git call goes through `_git`, which passes `-c core.autocrlf=false`
 so a global autocrlf on Windows never turns LF into CRLF in the clone (and
 from there in ~/.claude). Output is read as text: only ids, ref names and
 paths are read back, never file content. File content leaves git through
-read-tree / checkout-index, which write the bytes themselves.
+read-tree / checkout-index, which write the bytes themselves. The one
+exception is _blob_head, which reads the first bytes of a blob as bytes
+for flagged_files.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
@@ -593,6 +596,82 @@ def looks_executable(rel: str, path: Path) -> bool:
             return fh.read(2) == b"#!"
     except OSError:
         return False
+
+
+_SCRIPT_EXTS = (".sh", ".ps1", ".cmd", ".bat", ".py")
+_HEAD_BYTES = 8192  # git's own binary check reads this much
+
+
+def _blob_head(ctx: SyncCtx, sha: str, limit: int = _HEAD_BYTES) -> bytes:
+    """The first `limit` bytes of blob `sha`, as bytes. run() reads text
+    with errors="replace", so this starts git itself: stdout is read once,
+    up to `limit`, and git is killed if more is left (cat-file holds no
+    locks); stderr goes to a file, so neither pipe can fill up and hang.
+    Raises Fail when git fails."""
+    argv = _git_argv(ctx.repo, "cat-file", "blob", sha)
+    with tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
+        except OSError as exc:
+            raise Fail(f"could not run git to read {sha} in {ctx.repo}: {exc}") from None
+        try:
+            data = proc.stdout.read(limit)
+            proc.stdout.close()
+            if len(data) < limit:  # end of the blob: git must have succeeded
+                rc = proc.wait()
+            else:
+                proc.kill()
+                proc.wait()
+                rc = 0
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+        if rc != 0:
+            err.seek(0)
+            raise Fail(
+                f"git cat-file failed in {ctx.repo} (exit {rc}).",
+                hint=redact(err.read().decode("utf-8", "replace").rstrip("\n")),
+            )
+    return data
+
+
+def flagged_files(ctx: SyncCtx, base: str, tip: str) -> list[tuple[str, str]]:
+    """(path, reason) for each regular file `tip` adds or changes since it
+    forked from `base` (three dots, so what is already on the default
+    branch is not listed) that can run or is binary: a script name (.sh,
+    .ps1, .cmd, .bat, .py, any case), a `#!` first line, a NUL byte in the
+    first 8 KiB, or a mode newly 100755. Reasons for one path are joined
+    with ", ". Deleted files, symlinks and submodules are skipped. Content
+    is read from the blob, never the working tree. Pass full refs, so a
+    tag of the same name cannot win. Raises Fail when git fails."""
+    out = _out(
+        ctx, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-color", "--no-ext-diff",
+        "--diff-filter=AMT", f"{base}...{tip}", "--",
+        what=f"could not list what {tip} changes since {base} in {ctx.repo}.",
+    )  # fmt: skip
+    fields = out.split("\0")
+    flagged = []
+    for meta, rel in zip(fields[0::2], fields[1::2]):
+        if not meta.startswith(":"):
+            continue
+        old_mode, new_mode, _old_sha, new_sha, _status = meta[1:].split(" ", 4)
+        if new_mode not in ("100644", "100755"):
+            continue
+        head = _blob_head(ctx, new_sha)
+        reasons = []
+        ext = next((e for e in _SCRIPT_EXTS if rel.lower().endswith(e)), "")
+        if ext:
+            reasons.append(f"{ext} script")
+        if head.startswith(b"#!"):
+            reasons.append("#! line")
+        if b"\0" in head:
+            reasons.append("binary")
+        if new_mode == "100755" and old_mode != "100755":
+            reasons.append("made executable")
+        if reasons:
+            flagged.append((rel, ", ".join(reasons)))
+    return flagged
 
 
 def _modes(ctx: SyncCtx, *args: str) -> dict[str, str]:

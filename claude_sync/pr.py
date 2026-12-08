@@ -15,6 +15,7 @@ the terminal.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -28,6 +29,7 @@ from claude_sync.gitflow import (
     _hint,
     _out,
     changes_contained,
+    flagged_files,
     has_origin,
     has_sync_branch,
     sync_branch,
@@ -249,14 +251,151 @@ Every later sync from that machine updates this same PR. Merge it to share the c
 To drop the changes instead, close this PR and delete the `{branch}` branch, then on that machine run `git -C <clone> branch -D {branch} && git -C <clone> reset --hard && claude-sync.sh pull`.
 """
 
+# The PR body's list of new or changed executables and binaries (issue 125).
+FLAGS_START = "<!-- claude-sync:flags -->"
+FLAGS_END = "<!-- /claude-sync:flags -->"
+FLAGS_CAP = 50  # bullets in the body; the sync output lists them all
+_SHOWN_PATH_MAX = 200  # characters of one path in the body
 
-def ensure_pr(ctx: SyncCtx) -> None:
+
+def show_path(path: str) -> str:
+    """A path safe to print or put in the PR body, on one line: redacted,
+    backslash, control characters and `<` escaped (\\\\, \\n, \\x1b, \\x3c),
+    so it cannot move the cursor, start a new line or spell a marker."""
+    out = []
+    for ch in redact(path):
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == "<":
+            out.append("\\x3c")
+        elif ch.isprintable():
+            out.append(ch)
+        else:
+            out.append(ch.encode("unicode_escape").decode("ascii"))
+    return "".join(out)
+
+
+def _code_span(text: str) -> str:
+    """`text` as one markdown code span: the fence is longer than any run
+    of backticks in it, so mentions, #N and markup inside stay literal."""
+    fence = "`" * (max((len(r) for r in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text[:1] in ("`", " ") or text[-1:] in ("`", " ") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def flag_block(flags: list[tuple[str, str]]) -> str:
+    """The PR body block listing `flags` ((path, reason) from
+    gitflow.flagged_files), "" when there are none. At most FLAGS_CAP
+    bullets, each path cut to _SHOWN_PATH_MAX characters."""
+    if not flags:
+        return ""
+    lines = [
+        FLAGS_START,
+        "### Files that can run, or are binary",
+        "",
+        "This sync adds or changes these files. Merging sends them to every machine, so check them first.",
+        "",
+    ]
+    for path, reason in flags[:FLAGS_CAP]:
+        shown = show_path(path)
+        if len(shown) > _SHOWN_PATH_MAX:
+            shown = shown[:_SHOWN_PATH_MAX] + "..."
+        lines.append(f"- {_code_span(shown)} ({reason})")
+    if len(flags) > FLAGS_CAP:
+        lines.append(f"- and {len(flags) - FLAGS_CAP} more (the sync output lists them all)")
+    lines.append(FLAGS_END)
+    return "\n".join(lines) + "\n"
+
+
+def splice_flag_block(body: str, block: str) -> str:
+    """`body` with its flags block replaced by `block` ("" removes it), or
+    `block` appended when it has none. Only a start marker line followed by
+    an end marker line (the nearest start before the first end that has
+    one) counts as the block, so a marker on its own, left after an edit,
+    never makes the text after it look like part of the block. Everything
+    else is kept as it is; the block takes the body's line endings (CRLF
+    once the body was edited on the web)."""
+    nl = "\r\n" if "\r\n" in body else "\n"
+    lines = body.split("\n")
+    start = found = None
+    for i, line in enumerate(lines):
+        mark = line.rstrip("\r").strip()
+        if mark == FLAGS_START:
+            start = i
+        elif mark == FLAGS_END and start is not None:
+            found = (start, i)
+            break
+    new = block.rstrip("\n").split("\n") if block else []
+    if found is None:
+        if not new:
+            return body
+        kept = body.rstrip("\r\n")
+        return (kept + nl + nl if kept else "") + nl.join(new) + nl
+    s, e = found
+    head, tail = lines[:s], lines[e + 1 :]
+    if not new:
+        if "\n".join(tail).strip() == "":
+            kept = "\n".join(head).rstrip("\r\n")
+            return kept + nl if kept else ""
+        return "\n".join(head + tail)
+    cr = "\r" if nl == "\r\n" else ""
+    # The last line keeps what the old end marker line had (no \r when the
+    # body ends right after it).
+    new = [ln + cr for ln in new[:-1]] + [new[-1] + ("\r" if lines[e].endswith("\r") else "")]
+    return "\n".join(head + new + tail)
+
+
+def _warn(message: str) -> None:
+    print(f"claude-sync: warning: {message}", file=sys.stderr)
+
+
+def _update_flag_block(slug: str, url: str, flags: list[tuple[str, str]]) -> bool:
+    """Makes the open PR's flags block match `flags`, editing the body only
+    when it changes. False (after a warning) when gh could not read or edit
+    it; the caller then leaves claude-sync.prVerified unset, so the next
+    sync tries again. Never raises for gh's sake: flag only, never block."""
+    retry = "the next sync tries again"
+    viewed = _gh("pr", "view", url, "--repo", slug, "--json", "body")
+    old = None
+    if viewed.returncode == 0:
+        try:
+            old = json.loads(viewed.stdout).get("body") or ""
+        except (ValueError, AttributeError):
+            old = None
+    if not isinstance(old, str):
+        _show(viewed.stderr)
+        _warn(f"could not update the file list in the description of {url} ('gh pr view' failed); {retry}.")
+        return False
+    new = splice_flag_block(old, flag_block(flags))
+    if new == old:
+        return True
+    fd, path = tempfile.mkstemp(prefix="claude-sync-pr.", suffix=".md")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(new)
+        edited = _gh("pr", "edit", url, "--repo", slug, "--body-file", path)
+    finally:
+        Path(path).unlink(missing_ok=True)
+    if edited.returncode != 0:
+        _show(edited.stderr)
+        _warn(f"could not update the file list in the description of {url} ('gh pr edit' failed); {retry}.")
+        return False
+    return True
+
+
+def ensure_pr(ctx: SyncCtx, flags: list[tuple[str, str]] | None) -> None:
     """Opens a PR for the sync branch unless one is open. Never enables
     auto-merge. Needs ctx.default (set by begin_sync). Raises Fail, with the
     command to run by hand, when gh is missing, not logged in or failing;
     the branch is already pushed then. do_push only pushes after gh answered,
     so the gh-missing and logged-out cases here mean gh changed in between,
-    or the branch was pushed by an earlier run."""
+    or the branch was pushed by an earlier run.
+
+    `flags` (gitflow.flagged_files) goes in the body's flags block: in the
+    new PR's body, or spliced into the open PR's. None means it could not
+    be worked out: a new PR gets no block, an open PR's body is left alone.
+    claude-sync.prVerified is only recorded once the block is right, so a
+    None or a failed gh view/edit is retried on the next sync."""
     sb = sync_branch(ctx.hostname)
     tip = _out(ctx, "rev-parse", f"refs/heads/{sb}")
     if tip == _config_get(ctx, "claude-sync.prVerified"):
@@ -304,11 +443,13 @@ def ensure_pr(ctx: SyncCtx) -> None:
     url = listed.stdout.strip()
     if url:
         print(f"claude-sync: updated the open PR {url}")
+        if flags is None or not _update_flag_block(slug, url, flags):
+            return
     else:
         fd, body = tempfile.mkstemp(prefix="claude-sync-pr.", suffix=".md")
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-                f.write(_BODY.format(host=ctx.hostname, branch=sb))
+                f.write(splice_flag_block(_BODY.format(host=ctx.hostname, branch=sb), flag_block(flags or [])))
             created = _gh(
                 "pr", "create", "--repo", slug, "--base", ctx.default, "--head", sb,
                 "--title", f"sync: {ctx.hostname}", "--body-file", body,
@@ -323,6 +464,8 @@ def ensure_pr(ctx: SyncCtx) -> None:
                 "  Fix it and re-run 'claude-sync.sh sync', or open it by hand:", f"  {manual}",
             )  # fmt: skip
         print(f"claude-sync: opened PR {created.stdout.strip()}")
+        if flags is None:
+            return
     result = _git(ctx, "config", "claude-sync.prVerified", tip)
     if result.returncode != 0:
         raise Fail(f"could not record claude-sync.prVerified in {ctx.repo}.", hint=redact(result.stderr.strip()))
@@ -342,6 +485,7 @@ def do_push(ctx: SyncCtx) -> None:
             f"{ctx.repo} has no remote named 'origin', so {sb} was not pushed.",
             hint=f"  Add it: git -C {ctx.repo} remote add origin <url>, then re-run 'claude-sync.sh sync'.",
         )
+    flags = _list_flagged(ctx)
     tip = _out(ctx, "rev-parse", f"refs/heads/{sb}")
     remote = _git(ctx, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{sb}")
     remote_tip = remote.stdout.strip() if remote.returncode == 0 else ""
@@ -382,4 +526,33 @@ def do_push(ctx: SyncCtx) -> None:
             )
         _git(ctx, "config", "claude-sync.lastPushed", tip)
         print(f"claude-sync: pushed {sb}.")
-    ensure_pr(ctx)
+    ensure_pr(ctx, flags)
+
+
+def _list_flagged(ctx: SyncCtx) -> list[tuple[str, str]] | None:
+    """Prints every new or changed executable and binary the sync branch
+    has over origin's default branch, and returns them (flagged_files).
+    None, after a warning, when they could not be worked out: the push
+    and PR go ahead anyway (flag only, never block)."""
+    sb = sync_branch(ctx.hostname)
+    try:
+        if not ctx.default:
+            raise Fail("origin's default branch is not known")
+        flags = flagged_files(ctx, f"refs/remotes/origin/{ctx.default}", f"refs/heads/{sb}")
+    except (Fail, OSError) as err:
+        reason = err.message if isinstance(err, Fail) else str(err)
+        _warn(
+            f"could not list the new or changed executables and binaries on {sb} ({redact(reason)})."
+            " Pushing anyway; the PR's list is left as it is and the next sync tries again."
+        )
+        if isinstance(err, Fail) and err.hint:
+            _show(err.hint)
+        return None
+    if flags:
+        print(
+            f"claude-sync: {sb} adds or changes {len(flags)} file(s) that can run or are binary;"
+            " check them before merging its PR:"
+        )
+        for path, reason in flags:
+            print(f"  {show_path(path)} ({reason})")
+    return flags
