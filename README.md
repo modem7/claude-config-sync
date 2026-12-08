@@ -387,7 +387,7 @@ powershell -Command "Get-Content $env:USERPROFILE\.claude\claude-config-sync.log
 
 ## Commands
 
-Everything goes through one entry point. On Linux and macOS it is `claude-sync.sh`, on Windows `claude-sync.cmd`. Both run the same Python package.
+Everything goes through one entry point. On Linux and macOS it is `claude-sync.sh`, on Windows `claude-sync.cmd`. Both run the same Python package. `sync`, `pull`, `push` and `bootstrap` take no arguments: any extra one prints the usage text and exits 1.
 
 | Command | What it does |
 |---|---|

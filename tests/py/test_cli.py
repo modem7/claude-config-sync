@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from helpers import git, has_ref, merge_sync_pr
+from helpers import git, has_ref, merge_sync_pr, rev
 
 from claude_sync import cli, gitflow, pr
 from claude_sync.lock import SyncLock
@@ -111,6 +111,50 @@ def test_no_command_runs_sync(world, fake_gh):
     rc, out = world.cli(a)
     assert rc == 0, out
     assert git("-C", world.origin, "show", "sync/host-a:dot-claude/CLAUDE.md").stdout == "# edited\n"
+
+
+@pytest.mark.parametrize("cmd", ["sync", "pull", "push", "bootstrap"])
+def test_an_unknown_argument_is_usage_and_changes_nothing(world, fake_gh, cmd):
+    """A real run would capture the local edit or fetch origin's newer commit."""
+    a = world.machine("a")
+    (a.claude / "CLAUDE.md").write_bytes(b"# local edit\n")
+    world.commit_on_origin({"dot-claude/CLAUDE.md": b"# newer on origin\n"}, "newer on origin")
+    head = rev(a.repo, "HEAD")
+    tracking = rev(a.repo, "refs/remotes/origin/master")
+    origin_master = rev(world.origin, "master")
+    log = world.gh_log.read_bytes()
+
+    rc, out = world.cli(a, cmd, "--bogus")
+    assert rc == 1
+    assert out == USAGE
+    assert (a.claude / "CLAUDE.md").read_bytes() == b"# local edit\n"
+    assert (a.repo / "dot-claude" / "CLAUDE.md").read_bytes() == b"# shared\n"
+    assert rev(a.repo, "HEAD") == head
+    assert rev(a.repo, "refs/remotes/origin/master") == tracking
+    assert rev(world.origin, "master") == origin_master
+    assert not has_ref(a.repo, "refs/heads/sync/host-a")
+    assert not has_ref(world.origin, "refs/heads/sync/host-a")
+    assert world.gh_log.read_bytes() == log
+
+
+@pytest.mark.parametrize("cmd", ["sync", "pull"])
+def test_in_a_cloud_session_an_unknown_argument_is_usage(world, cmd):
+    c = _remote_world(world)
+    env = {k: v for k, v in c.env().items() if k != "CLAUDE_SYNC_HOSTNAME"}
+    env["CLAUDE_CODE_REMOTE"] = "true"
+    rc, out = world.cli(c, cmd, "--bogus", env=env)
+    assert rc == 1
+    assert out == USAGE
+    assert not (c.repo / "machines" / "cloud.conf").exists()
+    assert not (c.claude / "CLAUDE.md").exists()
+
+
+def test_on_a_feature_branch_an_unknown_argument_is_usage_not_skipped(world):
+    a = world.machine("a")
+    git("-C", a.repo, "checkout", "-q", "-b", "some-feature-branch")
+    rc, out = world.cli(a, "sync", "--bogus")
+    assert rc == 1
+    assert out == USAGE
 
 
 def test_push_captures_onto_the_sync_branch_and_opens_a_pr_never_touching_master(world, fake_gh):

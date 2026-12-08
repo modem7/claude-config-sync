@@ -192,6 +192,8 @@ def _main(argv: list[str], env: Mapping[str, str]) -> int:
     if not (repo / ".git").exists():
         raise Fail(f"No git repo at {repo}. Run install.sh first.")
     cmd, args = (argv[0], argv[1:]) if argv else ("sync", [])
+    if cmd in ("sync", "pull", "push", "bootstrap") and args:
+        raise UsageError()  # before the cloud rewrite, which would drop them
     offline = False  # `remote`: apply the checkout as cloned, never fetch
     if is_remote(env) and cmd in ("sync", "pull"):
         cmd, args = "remote", []  # a cloud session never captures or pushes
