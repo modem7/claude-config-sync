@@ -1,0 +1,46 @@
+name: Skill and agent files
+
+# Checks skill and agent files for valid frontmatter and dangling relative
+# links. Whole folders are watched, so deleting a link
+# target inside them also runs it.
+on:
+  push:
+    branches: [master]
+    paths:
+      - dot-agents/skills/**
+      - dot-claude/agents/**
+      - machines/*/agents/**
+      - machines/*/skills/**
+      - tests/py/test_skill_agent_files.py
+      - .github/workflows/files-check.yml
+  pull_request:
+    paths:
+      - dot-agents/skills/**
+      - dot-claude/agents/**
+      - machines/*/agents/**
+      - machines/*/skills/**
+      - tests/py/test_skill_agent_files.py
+      - .github/workflows/files-check.yml
+
+concurrency:
+  group: files-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  files-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.15"
+
+      - name: Install pytest
+        env:
+          PYTEST_VERSION: 9.2.0 # renovate: datasource=pypi depName=pytest
+        run: python -m pip install "pytest==${{ env.PYTEST_VERSION }}"
+
+      - name: Check skill and agent files
+        run: python -m pytest tests/py/test_skill_agent_files.py -v
