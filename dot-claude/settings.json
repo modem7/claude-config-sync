@@ -38,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "input=$(cat); file=$(echo \"$input\" | jq -r '.tool_input.file_path // empty'); limit=$(echo \"$input\" | jq -r '.tool_input.limit // empty'); if [ -n \"$file\" ] && [ -f \"$file\" ] && [ -z \"$limit\" ]; then lines=$(wc -l < \"$file\" 2>/dev/null || echo 0); if [ \"$lines\" -gt 500 ]; then echo \"File is $lines lines. Pass a limit/offset instead of reading it whole.\" >&2; exit 2; fi; fi; exit 0",
+            "command": "input=$(cat); file=$(echo \"$input\" | jq -r '.tool_input.file_path // empty'); limit=$(echo \"$input\" | jq -r '.tool_input.limit // empty'); lc=$(printf '%s' \"$file\" | tr '[:upper:]' '[:lower:]'); case \"$lc\" in *.png|*.jpg|*.jpeg|*.gif|*.webp|*.bmp|*.ico|*.tif|*.tiff|*.pdf) exit 0;; esac; if [ -n \"$file\" ] && [ -f \"$file\" ] && [ -z \"$limit\" ]; then lines=$(wc -l < \"$file\" 2>/dev/null || echo 0); if [ \"$lines\" -gt 500 ]; then echo \"File is $lines lines. Pass a limit/offset instead of reading it whole.\" >&2; exit 2; fi; fi; exit 0",
             "timeout": 5
           }
         ]
