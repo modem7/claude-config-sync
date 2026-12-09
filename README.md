@@ -221,11 +221,11 @@ To pass flags (here `-Yes`), run it as a script block instead:
 
 ```bat
 set "CLAUDE_SYNC_REPO=YOUR_USER/YOUR_REPO"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/modem7/claude-config-sync/main/get.ps1 | iex"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$LASTEXITCODE = 1; irm https://raw.githubusercontent.com/modem7/claude-config-sync/main/get.ps1 | iex; exit $LASTEXITCODE"
 ```
 
 > [!WARNING]
-> `get.ps1` is **assumed to work on Windows, not verified**. It has been run only under PowerShell 7 on Linux (with stand-in programs, or only far enough to reject a bad repo name). It has **not** been tried on Windows, on Windows PowerShell 5.1, with real `winget`, or from a real `cmd.exe`. The Command Prompt form above may report exit code 0 when the script fails (seen under PowerShell 7 on Linux), so read the output. Try `-DryRun` first, and use Option B if anything looks wrong.
+> `get.ps1` is **assumed to work on Windows, not verified**. It has been run only under PowerShell 7 on Linux (with stand-in programs, or only far enough to reject a bad repo name). It has **not** been tried on Windows, on Windows PowerShell 5.1, with real `winget`, or from a real `cmd.exe`. The exit code of the Command Prompt form has been checked only under PowerShell 7 on Linux. Try `-DryRun` first, and use Option B if anything looks wrong.
 
 > [!NOTE]
 > **What has been run of `get.sh`** (9 December 2026, throwaway containers, normal user with `sudo`):

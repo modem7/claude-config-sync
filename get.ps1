@@ -37,7 +37,7 @@ Passed to install.cmd as --skip-python-deps.
 .EXAMPLE
 $env:CLAUDE_SYNC_REPO = 'owner/name'; irm URL/get.ps1 | iex
 .EXAMPLE
-powershell -NoProfile -ExecutionPolicy Bypass -Command "irm URL/get.ps1 | iex"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$LASTEXITCODE = 1; irm URL/get.ps1 | iex; exit $LASTEXITCODE"
 #>
 [CmdletBinding()]
 param(

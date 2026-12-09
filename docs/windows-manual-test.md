@@ -370,7 +370,7 @@ Not isolated like the steps above: it installs real software with `winget` and l
 
 1. In Windows PowerShell 5.1, first run `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/modem7/claude-config-sync/main/get.ps1))) -Repo OWNER/REPO -DryRun` (`irm | iex` cannot take `-DryRun`). Expect `[1/6]` to `[6/6]` lines and commands printed, none run.
 2. Repeat without `-DryRun`. Expect winget to install what is missing, a new `PATH` to be picked up without a new terminal, and the installer to run.
-3. Repeat from Command Prompt: `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm ... | iex"`. Also make it fail on purpose (`set "CLAUDE_SYNC_REPO=not-a-repo"`) and record `echo %ERRORLEVEL%` with and without `; exit $LASTEXITCODE` inside the quotes: under PowerShell 7 on Linux the form without it exited 0, so read the output rather than trust the code.
+3. Repeat from Command Prompt: `powershell -NoProfile -ExecutionPolicy Bypass -Command "$LASTEXITCODE = 1; irm ... | iex; exit $LASTEXITCODE"`. Expect `echo %ERRORLEVEL%` to print 0 on success. Then make it fail on purpose, once with `set "CLAUDE_SYNC_REPO=not-a-repo"` and once with a wrong download URL: expect 1 both times (seen under PowerShell 7 on Linux only).
 4. Repeat in PowerShell 7. Record what failed, and where, in a PR.
 
 ## W15. Apply backups: read-only files, pruning, a junction root and long paths

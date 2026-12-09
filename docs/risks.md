@@ -70,7 +70,7 @@ Things that can go wrong in this sync tool, why, and what guards against each. R
   - In those installer runs on the `full` tier, pip failed with "Permission denied" for a normal user, yet the exit code was 0 and `doctor` reported healthy.
   - With no git `user.name` and `user.email` set, the installer fails at its commit.
   - On Debian 12 and Ubuntu 22.04 without `python3`, `get.sh` installs packages before it stops. With the distro `python3` present it stops and changes nothing.
-  - The Command Prompt form for `get.ps1` exited 0 when the script failed, under PowerShell 7 on Linux. Not run on Windows.
+  - The Command Prompt form for `get.ps1` sets `$LASTEXITCODE = 1` first and ends with `exit $LASTEXITCODE`: without the end a script failure exited 0, and without the start a failed download did. Checked under PowerShell 7 on Linux only, not on Windows or `cmd.exe`.
   - Not verified: a real `gh auth login`, a real private clone, the npm and `ccusage` step, `--profile` and `--dir` in a container, sync between two real machines, and macOS. Windows is assumed to work, not verified.
 - `install.sh --repair` refuses while a sync PR is pending (the clone looks dirty). Merge or drop the PR and sync first.
 - A stale remote `sync/<hostname>` is only removed if GitHub deletes head branches on merge; the script deletes it only when this machine set its change back (row 59). A kept, merged branch is ignored, then overwritten safely by the next push. On a fresh clone without a working `gh`, such a branch is adopted and can conflict; the message says how to drop it.
