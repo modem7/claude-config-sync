@@ -180,6 +180,18 @@ gh auth login
 
 ## Quick start
 
+> **Made your copy before this was fixed?** Earlier copies include a `.github/settings.yml` with `private: false`. If you have the [GitHub Settings app](https://github.com/apps/settings) installed, it can make your repo **public**. Delete that file (unless you have since written your own with `private: true`), commit and push, then check the visibility:
+>
+> ```bash
+> gh repo view YOUR_USER/YOUR_REPO --json visibility
+> ```
+>
+> If it says `PUBLIC`, set it back, and treat anything you committed there as exposed (rotate any secret):
+>
+> ```bash
+> gh repo edit YOUR_USER/YOUR_REPO --visibility private --accept-visibility-change-consequences
+> ```
+
 ### Option A: one command
 
 Run one command and it installs what is missing (git, Python 3.12+, `gh`), logs you in to GitHub, clones **your** private repo and runs the installer. First make your private repo from the template (`gh repo create YOUR_REPO --private --template modem7/claude-config-sync`, or **Use this template** in the browser; see Option B, step 1). Then replace `YOUR_USER/YOUR_REPO` below with its name.

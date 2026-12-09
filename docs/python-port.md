@@ -73,6 +73,7 @@ The bash is the baseline: anything not listed here behaves the same.
 
 ### publish
 
+- `.github/settings.yml` is no longer published (the bash rewrote it to `private: false`), and a repo settings file left in the public `.github/` aborts the publish. A repo made from the template inherited it, and the GitHub Settings app could make that repo public.
 - It also refuses a `.credentials.json` or `.claude.json` anywhere in the public tree, skips links (with a warning) instead of copying them, and exports only files committed at `HEAD`, never ignored or untracked ones.
 - Each published file keeps the mode it has at `HEAD`, set in the mirror's index, not read from disk. So publishing from Windows (no executable bit, `core.filemode=false`) keeps `100755` scripts executable. The bash took the mode from the copied file.
 - It has no built-in public repo URL: set `CLAUDE_CONFIG_PUBLIC_REPO_URL` (the workflow does). The commit message names the source repo from `GITHUB_REPOSITORY`, else `origin`, else the folder name.

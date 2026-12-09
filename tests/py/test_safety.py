@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from claude_sync.safety import assert_no_denylisted_files, assert_public_tree_clean
+from claude_sync.safety import assert_no_denylisted_files, assert_no_repo_settings, assert_public_tree_clean
 from claude_sync.util import Fail
 
 
@@ -97,3 +97,17 @@ def test_public_blocks_synced_mcp_servers(tmp_path):
     with pytest.raises(Fail) as exc:
         assert_public_tree_clean(tmp_path)
     assert "./mcp" in str(exc.value)
+
+
+@pytest.mark.parametrize("name", ["settings.yml", "settings.yaml", "Settings.YML"])
+def test_repo_settings_file_is_refused(tmp_path, name):
+    _write(tmp_path / ".github" / name, "repository:\n  private: false\n")
+    with pytest.raises(Fail, match=name.replace(".", r"\.")):
+        assert_no_repo_settings(tmp_path)
+
+
+def test_repo_settings_passes_without_one(tmp_path):
+    _write(tmp_path / ".github" / "workflows" / "ci.yml")
+    _write(tmp_path / "docs" / "settings.yml")  # only .github/ is read by the app
+    assert_no_repo_settings(tmp_path)
+    assert_no_repo_settings(tmp_path / "missing")

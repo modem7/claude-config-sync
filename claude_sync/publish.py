@@ -42,7 +42,6 @@ PATHS = (
     "dot-claude/CLAUDE.md", "dot-claude/settings.json", "dot-claude/hooks", "dot-claude/agents",
     "dot-agents", "scripts", "integrations.example.json",
 )
-PUBLIC_DESCRIPTION = b"Sync tool for Claude Code global config (CLAUDE.md, settings, skills) across machines"
 _SLUG_RE = re.compile(r"github\.com[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 
 
@@ -120,11 +119,6 @@ def _keep_modes(pub: Path, modes: Mapping[str, str]) -> None:
                 raise Fail("Could not set file modes in the public index.", redact(result.stderr.strip()))
 
 
-def _edit(path: Path, pattern: bytes, repl: bytes) -> None:
-    if path.is_file() and not path.is_symlink():
-        path.write_bytes(re.sub(pattern, repl, path.read_bytes(), flags=re.M))
-
-
 def _publish(source: Path, env: Mapping[str, str]) -> int:
     url = env.get("CLAUDE_CONFIG_PUBLIC_REPO_URL") or ""
     branch = env.get("CLAUDE_CONFIG_PUBLIC_BRANCH") or "main"
@@ -175,9 +169,9 @@ def _publish(source: Path, env: Mapping[str, str]) -> int:
 
         # Private-repo automation, meaningless on the mirror itself.
         _remove(pub / ".github" / "workflows" / "publish-public.yml")
-        settings = pub / ".github" / "settings.yml"
-        _edit(settings, rb"^  private: true(?=\r?$)", b"  private: false")
-        _edit(settings, rb"^  description: [^\r\n]*", b"  description: " + PUBLIC_DESCRIPTION)
+        # Never ship repo settings: a repo made from the template inherits the
+        # file, and the GitHub Settings app applies it there (visibility too).
+        _remove(pub / ".github" / "settings.yml")
         public_slug = github_slug(url)
         issue_config = pub / ".github" / "ISSUE_TEMPLATE" / "config.yml"
         if public_slug and issue_config.is_file() and not issue_config.is_symlink():
@@ -186,6 +180,7 @@ def _publish(source: Path, env: Mapping[str, str]) -> int:
         try:
             safety.assert_no_denylisted_files(pub)
             safety.assert_public_tree_clean(pub)
+            safety.assert_no_repo_settings(pub)
         except Fail as err:
             raise Fail(
                 err.message,

@@ -145,11 +145,11 @@ def test_export_contains_only_whitelist(world, capsys):
         mode, _kind, blob = meta.split()
         src[path] = (mode, blob)
 
-    edited = {".github/settings.yml", ".github/ISSUE_TEMPLATE/config.yml"}
+    edited = {".github/ISSUE_TEMPLATE/config.yml"}
     expected = {
         p for p in src
         if any(p == w or p.startswith(w + "/") for w in publish.PATHS)
-        and p != ".github/workflows/publish-public.yml"
+        and p not in (".github/workflows/publish-public.yml", ".github/settings.yml")
     } | {"README.md"}
     assert set(tree) == expected
     # Plain files: same bytes and same mode (exec bit kept).
@@ -158,10 +158,9 @@ def test_export_contains_only_whitelist(world, capsys):
     assert tree["README.md"][1] == src["README.public.md"][1]
     assert tree["install.sh"][0] == "100755"
 
-    settings = _git(public, "show", "main:.github/settings.yml")
-    assert "  private: false\n" in settings
-    assert "  description: Sync tool for Claude Code global config" in settings
-    assert "    description: \"Something isn't working\"" in settings
+    # A repo made from the template would inherit it, and the Settings app
+    # would apply it to that repo (visibility included).
+    assert ".github/settings.yml" not in tree
 
     log = _git(public, "log", "-1", "--format=%s", "main")
     sha = _git(source, "rev-parse", "--short", "HEAD").strip()
@@ -223,6 +222,37 @@ def test_export_aborts_on_denylisted_file(world, capsys, rel):
     assert Path(rel).name in err
     assert "Nothing was published" in err
     assert _refs(public) == before == ""  # nothing pushed
+    assert list(temp_root.iterdir()) == []
+
+
+def test_settings_file_already_on_the_mirror_is_removed(world, tmp_path):
+    """The mirror holds a settings.yml from an older publish: the next
+    publish deletes it, so no copy made from the template inherits it."""
+    source, public, _temp, env = world
+    seed = tmp_path / "seed"
+    _git(tmp_path, "clone", "-q", str(public), str(seed))
+    _write(seed, ".github/settings.yml", b"repository:\n  private: false\n")
+    _git(seed, "add", "-A")
+    _git(seed, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "old")
+    _git(seed, "push", "-q", "origin", "HEAD:main")
+    assert ".github/settings.yml" in _pushed(public)
+    assert publish.publish(source, env) == 0
+    tree = _pushed(public)
+    assert ".github/settings.yml" not in tree
+    assert "dot-claude/settings.json" in tree  # the export did run
+
+
+def test_export_aborts_on_a_repo_settings_file(world, capsys):
+    """Fail closed: a repo settings file that publish does not remove (another
+    spelling) is refused, never published."""
+    source, public, temp_root, env = world
+    name = "settings.yaml"
+    _commit_more(source, {f".github/{name}": b"repository:\n  private: false\n"})
+    assert publish.publish(source, env) == 1
+    err = capsys.readouterr().err
+    assert name in err
+    assert "Nothing was published" in err
+    assert _refs(public) == ""
     assert list(temp_root.iterdir()) == []
 
 

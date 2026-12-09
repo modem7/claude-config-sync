@@ -16,6 +16,10 @@ DENYLISTED_FILENAMES = (".credentials.json", ".claude.json")
 # mcp/ holds the user-scope MCP servers this user syncs (claude_sync/mcpsync.py).
 PRIVATE_TOP_LEVEL = ("machines", "mcp", "memory", "private", "weekly-review")
 
+# Repo settings the GitHub Settings app applies. A repo made from the public
+# template inherits them, so they could make that repo public.
+REPO_SETTINGS_NAMES = ("settings.yml", "settings.yaml")
+
 
 def assert_no_denylisted_files(root: Path) -> None:
     """Raise Fail naming the first denylisted file or directory found at any depth."""
@@ -57,4 +61,20 @@ def assert_public_tree_clean(root: Path) -> None:
             "Refusing to publish: per-machine or personal content is in the public tree:\n"
             + "\n".join(leaked),
             "Remove it from the tree before publishing.",
+        )
+
+
+def assert_no_repo_settings(root: Path) -> None:
+    """Raise Fail if the tree to publish has a .github/settings.yml or
+    .github/settings.yaml (any case). Links count too."""
+    github = Path(root) / ".github"
+    if not github.is_dir() or github.is_symlink():
+        return
+    found = sorted(e.name for e in os.scandir(github) if e.name.lower() in REPO_SETTINGS_NAMES)
+    if found:
+        raise Fail(
+            "Refusing to publish: repo settings are in the public tree:\n"
+            + "\n".join(f"./.github/{name}" for name in found),
+            "A repo made from the template would inherit them and the Settings app"
+            " could change its visibility. Remove them from the tree before publishing.",
         )
