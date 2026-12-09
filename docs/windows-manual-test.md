@@ -112,7 +112,7 @@ W "$T\claude\CLAUDE.md" "# local edit`n"
 ```powershell
 & $cs bogus; "exit=$LASTEXITCODE"
 ```
-Expect: the usage text, first line `Usage: claude-sync.sh [push|pull|sync|bootstrap|doctor [remediate|install-plugins [--yes]]`, then `exit=1`.
+Expect: the usage text, first line `Usage: claude-sync.sh [push|pull [--dry-run]|remote [--plugins] [--tools]|sync [--dry-run]|bootstrap`, then `exit=1`.
 
 ```powershell
 & $cs profile show "a b"; "exit=$LASTEXITCODE"

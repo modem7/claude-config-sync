@@ -22,10 +22,11 @@ from claude_sync.lock import SyncLock
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 USAGE = """\
-Usage: claude-sync.sh [push|pull|remote [--plugins] [--tools]|sync|bootstrap|doctor [remediate|install-plugins [--yes]]
-                       |override add|remove|list [JQ_PATH]
+Usage: claude-sync.sh [push|pull [--dry-run]|remote [--plugins] [--tools]|sync [--dry-run]|bootstrap
+                       |doctor [remediate|install-plugins [--yes]]|override add|remove|list [JQ_PATH]
                        |profile list|show NAME|copy FROM [--force] [--yes]|use NAME
-                       |tier [show|basic|full [PROJECT_PATH]]|machine NAME ...|status --line [--json]]
+                       |tier [show|basic|full [PROJECT_PATH]]|machine NAME ...|status [--line [--json]]
+                       |diff [--exit-code] [--show-content]]
   sync       capture local changes onto sync/<hostname>, merge the default branch in, apply, push, open/update its PR
   push       capture onto sync/<hostname>, push it and open/update its PR (no apply)
   pull       bring in the default branch (keeping this machine's unmerged changes) and apply
@@ -57,6 +58,13 @@ Usage: claude-sync.sh [push|pull|remote [--plugins] [--tools]|sync|bootstrap|doc
   machine NAME plugins full|off           full: sync, pull and remote install the plugins its settings.json enables
              Edits the repo only, through this machine's sync branch and PR. NAME can be a machine that is off,
              or 'cloud' (what 'remote' runs as; an environment can set CLAUDE_SYNC_HOSTNAME to be another).
+  --dry-run  (sync, pull) run the real steps on a throwaway copy and list what would be captured and which
+             live files would be added, changed or deleted. Nothing is changed: no fetch, lock, push or PR; it
+             uses the origin/* refs from the last fetch, and PR state is unknown offline.
+  status     tier, profile, branch and PR state from local records, plus a dry run's counts. Always exits 0.
+  diff       unified diff of the live config against what applying the clone would leave. settings.json,
+             memory and MCP servers show names only unless --show-content; known secret shapes are redacted
+             (not every secret). --exit-code exits 1 when they differ (and on an error).
   status --line  one line when this machine needs attention (last hook sync failed, a doctor
              problem, its PR waiting over CLAUDE_SYNC_PR_DAYS days (default 3; 0: off), a tier change),
              else nothing. Local only (no fetch, no gh, no lock); always exits 0. The SessionStart hook runs it.
@@ -437,13 +445,16 @@ def test_the_cli_binds_the_pr_state_to_github(world, monkeypatch):
 # ── doctor through the CLI ────────────────────────────────────────────────
 
 
-def test_doctor_healthy_and_any_other_argument_is_a_plain_doctor(world):
+def test_doctor_healthy_and_any_other_argument_is_a_usage_error(world):
     a = world.machine("a")
     world.cli_ok(a, "sync")
-    for argv in (["doctor"], ["doctor", "please"]):
+    rc, out = world.cli(a, "doctor")
+    assert rc == 0, out
+    assert "No issues found - sync is healthy." in out
+    for argv in (["doctor", "please"], ["doctor", "remediate", "now"]):
         rc, out = world.cli(a, *argv)
-        assert rc == 0, out
-        assert "No issues found - sync is healthy." in out
+        assert rc == 1
+        assert out == USAGE
 
 
 def test_doctor_remediate_runs_the_real_nested_sync(world):

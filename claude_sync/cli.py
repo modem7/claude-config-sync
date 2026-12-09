@@ -4,11 +4,15 @@ Port of main() and usage() in claude-sync.sh. `main` only works out the
 run's settings, picks the command and turns how it ended into an exit
 code; the work is in gitflow, pr and doctor.
 
-    push | pull | sync | bootstrap | doctor [remediate | install-plugins [--yes]]
+    push | pull [--dry-run] | sync [--dry-run] | bootstrap
+    doctor [remediate | install-plugins [--yes]]
     override add|remove|list [PATH]
     profile list | show NAME | copy FROM [--force] [--yes] | use NAME
     tier [show | basic | full [PROJECT_PATH]]
-    status --line [--json]
+    status [--line [--json]] | diff [--exit-code] [--show-content]
+
+`--dry-run`, `status` and `diff` are previews (claude_sync/preview.py): the
+real sync code runs on a throwaway copy, and nothing real changes.
 
 No command means `sync`. Settings come from `env` (CLAUDE_SYNC_REPO_DIR,
 _CLAUDE_HOME, _AGENTS_HOME, _HOSTNAME, _LOCK_WAIT, _BACKUPS, _PR_DAYS). pr.py does not see
@@ -28,7 +32,7 @@ from collections.abc import Mapping
 from contextlib import ExitStack
 from pathlib import Path
 
-from claude_sync import doctor, gitflow, machinecmd, machineconf, pr, profile, status, syncfiles, tools
+from claude_sync import doctor, gitflow, machinecmd, machineconf, pr, preview, profile, status, syncfiles, tools
 from claude_sync.gitflow import SyncCtx
 from claude_sync.lock import lock_wait_from_env
 from claude_sync.util import Fail, UsageError, is_remote, redact, run
@@ -36,10 +40,11 @@ from claude_sync.util import Fail, UsageError, is_remote, redact, run
 # bash usage(), except that its two flock lines became one: there is no
 # CLAUDE_SYNC_FLOCK and no weaker fallback lock any more.
 USAGE = """\
-Usage: claude-sync.sh [push|pull|remote [--plugins] [--tools]|sync|bootstrap|doctor [remediate|install-plugins [--yes]]
-                       |override add|remove|list [JQ_PATH]
+Usage: claude-sync.sh [push|pull [--dry-run]|remote [--plugins] [--tools]|sync [--dry-run]|bootstrap
+                       |doctor [remediate|install-plugins [--yes]]|override add|remove|list [JQ_PATH]
                        |profile list|show NAME|copy FROM [--force] [--yes]|use NAME
-                       |tier [show|basic|full [PROJECT_PATH]]|machine NAME ...|status --line [--json]]
+                       |tier [show|basic|full [PROJECT_PATH]]|machine NAME ...|status [--line [--json]]
+                       |diff [--exit-code] [--show-content]]
   sync       capture local changes onto sync/<hostname>, merge the default branch in, apply, push, open/update its PR
   push       capture onto sync/<hostname>, push it and open/update its PR (no apply)
   pull       bring in the default branch (keeping this machine's unmerged changes) and apply
@@ -71,6 +76,13 @@ Usage: claude-sync.sh [push|pull|remote [--plugins] [--tools]|sync|bootstrap|doc
   machine NAME plugins full|off           full: sync, pull and remote install the plugins its settings.json enables
              Edits the repo only, through this machine's sync branch and PR. NAME can be a machine that is off,
              or 'cloud' (what 'remote' runs as; an environment can set CLAUDE_SYNC_HOSTNAME to be another).
+  --dry-run  (sync, pull) run the real steps on a throwaway copy and list what would be captured and which
+             live files would be added, changed or deleted. Nothing is changed: no fetch, lock, push or PR; it
+             uses the origin/* refs from the last fetch, and PR state is unknown offline.
+  status     tier, profile, branch and PR state from local records, plus a dry run's counts. Always exits 0.
+  diff       unified diff of the live config against what applying the clone would leave. settings.json,
+             memory and MCP servers show names only unless --show-content; known secret shapes are redacted
+             (not every secret). --exit-code exits 1 when they differ (and on an error).
   status --line  one line when this machine needs attention (last hook sync failed, a doctor
              problem, its PR waiting over CLAUDE_SYNC_PR_DAYS days (default 3; 0: off), a tier change),
              else nothing. Local only (no fetch, no gh, no lock); always exits 0. The SessionStart hook runs it.
@@ -185,6 +197,8 @@ def _main(argv: list[str], env: Mapping[str, str]) -> int:
     if is_remote(env) and not env.get("CLAUDE_SYNC_HOSTNAME"):
         # A container's hostname is random: every command there is the one machine "cloud".
         env = {**env, "CLAUDE_SYNC_HOSTNAME": REMOTE_HOSTNAME}
+    if argv and argv[0] == "--dry-run":
+        raise UsageError()  # a flag, not a command
     if argv and argv[0] == "status":
         return _status(argv[1:], env)
     repo = repo_dir(env)
@@ -192,6 +206,13 @@ def _main(argv: list[str], env: Mapping[str, str]) -> int:
     if not (repo / ".git").exists():
         raise Fail(f"No git repo at {repo}. Run install.sh first.")
     cmd, args = (argv[0], argv[1:]) if argv else ("sync", [])
+    if cmd == "diff":
+        return preview.diff(repo, env, **preview.diff_options(args))
+    if cmd in ("sync", "pull") and args == ["--dry-run"]:
+        # Before the cloud rewrite: the preview handles a cloud session itself.
+        return preview.dry_run(cmd, repo, env)
+    if cmd == "doctor" and not (args in ([], ["remediate"]) or args[:1] == ["install-plugins"]):
+        raise UsageError()  # before anything runs
     if cmd in ("sync", "pull", "push", "bootstrap") and args:
         raise UsageError()  # before the cloud rewrite, which would drop them
     offline = False  # `remote`: apply the checkout as cloned, never fetch
@@ -371,11 +392,13 @@ def _push_tail(ctx: SyncCtx, held: gitflow.CaptureRefused | None) -> None:
 
 
 def _status(args: list[str], env: Mapping[str, str]) -> int:
-    """status --line [--json]: read-only, on any branch, never fails the
-    hook. A problem becomes the line itself rather than a stderr message.
+    """status alone: the preview summary (preview.status). status --line
+    [--json]: read-only, on any branch, never fails the hook. A problem becomes the line itself rather than a stderr message.
     --json wraps the line as a SessionStart hook object, so the user sees
     it (systemMessage) as well as Claude (additionalContext); plain hook
     stdout reaches Claude only. Healthy prints nothing either way."""
+    if not args:
+        return preview.status(repo_dir(env), env)
     if args not in (["--line"], ["--line", "--json"]):
         raise UsageError()
     repo = repo_dir(env)

@@ -214,12 +214,12 @@ def test_an_unexpected_error_is_the_line_and_still_exits_0(world, monkeypatch):
     )
 
 
-@pytest.mark.parametrize("args", [[], ["--json"], ["--json", "--line"], ["--line", "--bogus"], ["--line", "--json", "x"]])
+@pytest.mark.parametrize("args", [["--json"], ["--json", "--line"], ["--line", "--bogus"], ["--line", "--json", "x"]])
 def test_status_without_line_or_with_other_args_is_a_usage_error(world, args):
     a = world.machine("a")
     rc, out = world.cli(a, "status", *args)
     assert rc == 1
-    assert "status --line [--json]" in out
+    assert "status [--line [--json]]" in out
 
 
 def test_status_line_works_on_a_feature_branch(world):

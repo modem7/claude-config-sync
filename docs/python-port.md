@@ -49,7 +49,8 @@ The bash is the baseline: anything not listed here behaves the same.
 - The settings split takes the shared base from the effective commit, not the clone's working tree, and parses the override, its applied record and the local `settings.json` before capture. If capture or the split stops, the clone's `dot-claude/settings.json` is put back as committed before the error leaves. The bash read the working tree and left the merged file there, so after a failed split its next run, or a `pull`, could push override values as shared.
 - Capture refuses a repo-side folder (`dot-claude/`, `dot-agents/`, their `agents`, `hooks`, `rules`, `commands` and `skills`, `memory/`) that is a link, and a profile that is or holds a refused link, before writing. The bash `rsync` followed them.
 - Every `claude-sync` command checks the hostname (`CLAUDE_SYNC_HOSTNAME`, else the system name) with the profile-name rules, as `install` does, and refuses a bad one with `Not a valid hostname: …`.
-- `sync`, `pull`, `push` and `bootstrap` take no arguments: any extra one prints the usage text and exits 1 before anything runs, in a cloud session too. The bash ignored them and ran the command (`docs/risks.md` row 53).
+- `push` and `bootstrap` take no arguments, `sync` and `pull` only `--dry-run`, and `doctor` only its subcommands: anything else prints the usage text and exits 1 before anything runs, in a cloud session too. The bash ignored extra arguments and ran the command (`docs/risks.md` row 53).
+- `status` (without `--line`), `diff` and `--dry-run` are new (`claude_sync/preview.py`); the bash had none.
 - `begin_sync` checks the git version before the `origin` remote.
 - git's own error text (for example a failed fetch), and every failure message and hint `claude-sync` prints, are redacted before they are shown, so a credential in a remote URL never reaches the terminal or the hook log.
 - Output that the terminal or log encoding cannot show is written as backslash escapes instead of ending the run with `UnicodeEncodeError`.
@@ -93,6 +94,7 @@ The Windows job is the only place these run. Before the cutover, check it covers
 - The lock: `msvcrt.locking` on a 0-byte `claude-sync.flock`, a killed holder frees it, and the handle is not inherited by a child (`git gc`).
 - Junctions for `~/.claude/skills/<name>`: made, read, replaced and removed, never followed when deleting.
 - A read-only file in the way is overwritten, and a read-only tree is deleted.
+- Previews (`--dry-run`, `status`, `diff`): a junction in a live tree or in the clone is not written through, read-only git objects do not stop the cleanup, and one dry run leaves everything unchanged (CI runs these four tests; the `TEMP` path mapping in messages and the file-symlink fallback are not checked).
 - Apply backups: a read-only live file is backed up then replaced, an old backup holding read-only files is pruned, a junction at `~/.claude/.claude-sync-backups` is refused before anything changes, and a backup path over 260 characters (W15).
 - Non-ASCII output redirected to a file or pipe in a legacy code page does not crash the run.
 - `install.cmd --repair` run from a prompt outside the clone.

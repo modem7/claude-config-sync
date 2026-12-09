@@ -115,6 +115,45 @@ Use a separate worktree or clone, not the live clone. Push the branch, open a PR
 
 Put the file under `machines/<profile>/agents/`, `hooks/` or `skills/`, or add `<entry>.disabled` to hide a shared one, then run `claude-sync.sh sync` on that machine. If you disable a hook that `settings.json` wires in, also remove the wiring with `override add`, or `doctor` will flag it.
 
+## See what a sync would do
+
+Linux and macOS:
+
+```bash
+~/claude-config/claude-sync.sh status
+~/claude-config/claude-sync.sh diff
+~/claude-config/claude-sync.sh sync --dry-run
+~/claude-config/claude-sync.sh pull --dry-run
+```
+
+Windows PowerShell:
+
+```powershell
+& "$HOME\claude-config\claude-sync.cmd" status
+& "$HOME\claude-config\claude-sync.cmd" diff
+& "$HOME\claude-config\claude-sync.cmd" sync --dry-run
+& "$HOME\claude-config\claude-sync.cmd" pull --dry-run
+```
+
+Windows Command Prompt:
+
+```bat
+"%USERPROFILE%\claude-config\claude-sync.cmd" status
+"%USERPROFILE%\claude-config\claude-sync.cmd" diff
+"%USERPROFILE%\claude-config\claude-sync.cmd" sync --dry-run
+"%USERPROFILE%\claude-config\claude-sync.cmd" pull --dry-run
+```
+
+All four run the real sync or apply code against a private temporary copy of the clone and the synced live files, then delete it. Nothing real is written: no fetch, lock, push or PR, and `gh` is not called. To preview against the newest remote state, run `git -C ~/claude-config fetch` first (that does change the clone's `origin/*` refs).
+
+- A dry run lists repo paths it would `capture` (or `drop`) and live paths it would `add`, `change` or `delete`, with MCP servers by name. A file the secret scan would hold back is reported and the exit code is 1, as are local failures the real run would hit, such as a conflict (fetch, `gh` and push failures cannot show).
+- `diff` shows what applying the clone as it is would change, without bringing in `origin` or capturing. `settings.json`, memory and MCP show names only; `--show-content` prints their values. Redaction only catches known secret shapes, so read the output before you share it.
+- Off the default branch `sync --dry-run` prints "sync SKIPPED" like `sync`; `pull --dry-run` previews applying the checkout as it is (a real pull would fetch and rebase first if the branch has an upstream).
+- Not previewed: plugin installs (`PLUGINS=full`), the push, the PR and its flagged-file list.
+- Run them when no sync is running. They take no lock, so one running beside a sync can show a wrong plan; run it again.
+- A message may name a place inside your config, such as a memory backup folder, that only a real run creates.
+- "could not remove the preview copy at …": delete the folder it names, which holds copies of your config.
+
 ## Share a machine's changes
 
 `sync` puts this machine's changes on `sync/<hostname>` and opens a PR for it (it needs `gh`, logged in; `CLAUDE_SYNC_GH=<path>` picks the binary and `CLAUDE_SYNC_GH_REPO=owner/repo` the PR's repo when origin's URL doesn't show it (it must name the repo origin pushes to); `CLAUDE_SYNC_LOCK_WAIT=<seconds>` sets how long a second run waits for the lock; `CLAUDE_SYNC_BACKUPS=<n>` how many apply backups are kept, see "Restore a file from an apply backup"; `CLAUDE_SYNC_FLOCK` is gone, see `docs/python-port.md`). Review and merge the PR; every machine picks it up on its next `sync` or `pull`. Later syncs from the same machine update the same PR. If `gh` is missing or not logged in, or `origin` is public or a template, nothing is pushed: see "Sync refuses to push" below. (If the push worked but `gh pr create` failed, the error prints the command to run by hand.)

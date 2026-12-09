@@ -388,7 +388,7 @@ powershell -Command "Get-Content $env:USERPROFILE\.claude\claude-config-sync.log
 
 ## Commands
 
-Everything goes through one entry point. On Linux and macOS it is `claude-sync.sh`, on Windows `claude-sync.cmd`. Both run the same Python package. `sync`, `pull`, `push` and `bootstrap` take no arguments: any extra one prints the usage text and exits 1.
+Everything goes through one entry point. On Linux and macOS it is `claude-sync.sh`, on Windows `claude-sync.cmd`. Both run the same Python package. `sync` and `pull` take only `--dry-run`, and `push` and `bootstrap` take no arguments. `doctor` accepts only the subcommands below. Anything else prints the usage text and exits 1.
 
 | Command | What it does |
 |---|---|
@@ -404,6 +404,9 @@ Everything goes through one entry point. On Linux and macOS it is `claude-sync.s
 | `profile list` / `show NAME` / `use NAME` / `copy NAME` | Manage per-machine profiles. |
 | `tier` / `tier basic` / `tier full [PROJECT_PATH]` | Show or change what this machine syncs (see [Sync tiers](#sync-tiers)). |
 | `machine NAME show` / `tier` / `profile use` / `plugin enable\|disable\|inherit` / `plugins full\|off` / `override set\|unset` | Show or change **another** machine's config (a cloud session, or a machine that is off) from this one, through your sync PR. See [Give the cloud machine its own config](#give-the-cloud-machine-its-own-config). |
+| `sync --dry-run` / `pull --dry-run` | List which live files the run would add, change or delete, and for `sync` what it would capture. It runs the real steps on a throwaway copy, so nothing is changed: no fetch, lock, push or PR. It uses the `origin/*` refs from your last fetch, says how old they are, and cannot know the PR's state. In a cloud session it previews `remote`. |
+| `status` | Tier, profile, branch and PR state from local records, plus the counts a dry run finds. Always exits 0. |
+| `diff [--exit-code] [--show-content]` | Unified diff of the live config against what applying the clone would leave. `settings.json`, memory and MCP servers show names only unless `--show-content`, and known secret shapes are redacted (not every secret). `--exit-code` exits 1 on a difference (and on an error). |
 | `status --line [--json]` | One line when this machine needs attention, nothing when it is healthy. Local only and fast. `--json` prints it as one hook JSON object instead; the `SessionStart` hook runs that (see [How a change travels](#how-a-change-travels)). |
 
 ```bash

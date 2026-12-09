@@ -83,6 +83,8 @@ USAGE = (
     " [--tier basic|full] [--skip-python-deps]\n"
     "  CLAUDE_SYNC_BACKUPS=N: apply keeps the newest N backup folders of local files it"
     " replaced, in ~/.claude/.claude-sync-backups/ (default 10; 0: none).\n"
+    "  On an installed machine, 'claude-sync.sh diff' or 'claude-sync.sh pull --dry-run' first shows"
+    " what applying the clone would change.\n"
     "  In a throwaway cloud session (CLAUDE_CODE_REMOTE=true, or CLAUDE_SYNC_REMOTE=1) the installer is refused:"
     " use 'claude-sync.sh remote' from the environment's setup script. CLAUDE_SYNC_REMOTE=0 turns that off."
 )
