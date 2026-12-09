@@ -1273,3 +1273,18 @@ def test_a_cloud_preview_never_writes_through_a_linked_machines_folder(world, mo
             world.cli(c, *argv, env=env)
     assert tree_bytes(outside) == snap
     assert not (outside / "cloud.conf").exists()
+
+
+def test_a_bad_sync_branch_name_hint_gives_the_name_rule(world):
+    from types import SimpleNamespace
+
+    from claude_sync import preview, profile
+    from claude_sync.util import Fail
+
+    a = world.machine("a")
+    ctx = a.ctx(hostname="../master")
+    session = SimpleNamespace(real_repo=a.repo, real_busy=False)
+    with pytest.raises(Fail) as info:
+        preview._offline_begin(session, ctx)
+    assert "sync branch name" in info.value.message
+    assert profile.NAME_RULE in info.value.hint

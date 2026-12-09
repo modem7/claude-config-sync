@@ -238,6 +238,15 @@ def test_overlay_path_refuses_a_name_that_leaves_machines(tmp_path, name):
         overlay_path(tmp_path, name)
 
 
+@pytest.mark.parametrize("name", ["_shared", "_SHARED", "_Shared"])
+def test_overlay_path_refuses_the_reserved_pool_name(tmp_path, name):
+    from claude_sync import profile
+
+    with pytest.raises(Fail, match="not a valid profile name") as info:
+        overlay_path(tmp_path, name)
+    assert profile.NAME_RULE in info.value.hint
+
+
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
 @pytest.mark.parametrize("inside", [False, True])
 def test_overlay_path_refuses_an_override_that_is_a_link(tmp_path, inside):

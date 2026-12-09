@@ -384,7 +384,10 @@ def split_files(
 # --- override add / remove / list --------------------------------------------
 
 
-_NAME = re.compile(r"[A-Za-z0-9._-]+")  # profile.profile_valid_name (no import: cycle)
+# profile.profile_valid_name, POOL and NAME_RULE (no import: cycle).
+_NAME = re.compile(r"[A-Za-z0-9._-]+")
+_POOL = "_shared"
+_NAME_RULE = f"letters, digits, '.', '_' and '-' (not '.' or '..'; '{_POOL}' is reserved)"
 
 
 def overlay_path(repo_dir: Path, name: str) -> Path:
@@ -395,10 +398,10 @@ def overlay_path(repo_dir: Path, name: str) -> Path:
     is a link or resolves elsewhere, raises Fail: its target's bytes must
     never be merged into live settings, copied or pushed. A missing file
     is fine."""
-    if not _NAME.fullmatch(name) or name in (".", ".."):
+    if not _NAME.fullmatch(name) or name in (".", "..") or name.casefold() == _POOL.casefold():
         raise Fail(
             f"'{name}' is not a valid profile name.",
-            hint="Use only letters, digits, '.', '_' and '-' (not '.' or '..'),"
+            hint=f"Use only {_NAME_RULE},"
             " and fix PROFILE= in machines/<hostname>.conf or CLAUDE_SYNC_PROFILE.",
         )
     return check_override_path(Path(repo_dir) / "machines" / f"{name}.settings.json")

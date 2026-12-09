@@ -175,6 +175,15 @@ def test_tracked_skills_come_from_the_repo_and_profile_minus_disabled(repo_homes
     assert tracked_skills(repo, repo / "machines" / "no-profile") == (["release", "shared"], [])
 
 
+def test_tracked_skills_include_use_markers_and_disabled_wins(repo_homes):
+    repo, pdir, _claude, _agents = repo_homes
+    (pdir / "skills" / "pooled.use").write_bytes(b"")
+    (pdir / "skills" / "off.use").write_bytes(b"")
+    (pdir / "skills" / "off.disabled").write_bytes(b"")
+    (pdir / "skills" / "..use").write_bytes(b"")  # names no skill
+    assert tracked_skills(repo, pdir) == (["mine", "pooled", "release"], ["off", "shared"])
+
+
 @posix_only
 def test_untracked_folder_in_agents_gets_no_link(repo_homes):
     repo, pdir, claude, agents = repo_homes

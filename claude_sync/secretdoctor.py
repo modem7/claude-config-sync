@@ -36,17 +36,22 @@ def _live_roots(ctx: SyncCtx) -> list[tuple[Path, str]]:
     """(live folder, repo folder) pairs capture mirrors, memory included
     when this machine syncs it. A top-level entry the machine's profile
     owns maps to machines/<profile>/<kind>/<name>, where capture writes it
-    back; an owned name the profile no longer lists is not captured at all."""
+    back (a pooled skill to machines/_shared/skills/<name>); an owned name
+    the profile no longer lists is not captured at all."""
     owned: dict[str, set[str]] = {}
     listed: dict[str, set[str]] = {}
+    pooled: set[str] = set()
     prof = ""
     try:
         prof = gitflow.current_profile(ctx)
         owned = profile.profile_excludes(ctx.repo, ctx.claude_home, prof)
+        for kind, markers in profile.profile_live_markers(ctx.claude_home, ctx.agents_home).items():
+            owned[kind] |= markers  # never captured, so never scanned
         pdir = profile.profile_dir(ctx.repo, prof)
         listed = {kind: set(profile.profile_entries(pdir, kind)) for kind in owned}
+        pooled = set(profile.profile_pooled(pdir))
     except (Fail, OSError):
-        owned, listed = {}, {}  # doctor's profile check reports a broken profile
+        owned, listed, pooled = {}, {}, set()  # doctor's profile check reports a broken profile
     roots: list[tuple[Path, str]] = []
     for kind, live, in_repo in syncfiles._pairs(ctx.claude_home, ctx.agents_home, ctx.repo):
         shared = in_repo.relative_to(ctx.repo).as_posix()
@@ -59,6 +64,8 @@ def _live_roots(ctx: SyncCtx) -> list[tuple[Path, str]]:
                 roots.append((live / entry, f"{shared}/{entry}"))
             elif entry in listed.get(kind, set()):
                 roots.append((live / entry, f"machines/{prof}/{kind}/{entry}"))
+            elif kind == "skills" and entry in pooled:
+                roots.append((live / entry, f"machines/{profile.POOL}/skills/{entry}"))
     if gitflow.memory_mode(ctx) != gitflow.MEMORY_OFF:
         project = machineconf.read_primary_project_path(ctx.repo, ctx.hostname)
         if project is not None:

@@ -1259,8 +1259,7 @@ def begin_sync(ctx: SyncCtx, stack: ExitStack) -> None:
     if not _ok(ctx, "check-ref-format", "--branch", sb) or sb == ctx.default:
         raise Fail(
             f"'{sb}' can't be used as this machine's sync branch name.",
-            hint="  Set CLAUDE_SYNC_HOSTNAME to a simple name (letters, digits, '-', '.')"
-            " and re-run.",
+            hint=f"  Set CLAUDE_SYNC_HOSTNAME to a name of {profile.NAME_RULE} and re-run.",
         )
     migrate_legacy_default(ctx)
     adopt_remote_sync_branch(ctx)
@@ -1439,6 +1438,7 @@ def _capture_roots(ctx: SyncCtx) -> list[str]:
         "dot-agents",
         "memory",
         f"machines/{current_profile(ctx)}",
+        f"machines/{profile.POOL}",  # a pooled skill's edits go back here
         mcpsync.REPO_FILE,
     )
     return [f":(literal){r}" for r in roots]
@@ -1718,6 +1718,8 @@ def apply_local_config(
     fails before anything changes."""
     mcp = _mcp_plan(ctx)
     prof = current_profile(ctx)
+    # A .use marker with no pool skill fails before anything live changes.
+    profile.profile_check_pool_skills(ctx.repo, prof)
     backup = None
     if ctx.backups > 0:
         backup = syncfiles.Backup(

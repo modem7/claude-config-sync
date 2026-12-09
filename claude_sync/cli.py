@@ -171,7 +171,7 @@ def make_ctx(repo: Path, env: Mapping[str, str]) -> SyncCtx:
     if not profile.profile_valid_name(host):
         raise Fail(
             f"Not a valid hostname: {host}",
-            hint="Set CLAUDE_SYNC_HOSTNAME to a name of letters, digits, '.', '_' and '-', then re-run.",
+            hint=f"Set CLAUDE_SYNC_HOSTNAME to a name of {profile.NAME_RULE}, then re-run.",
         )
     ctx = SyncCtx(
         repo=repo,

@@ -592,10 +592,11 @@ machines/<profile>/agents/<name>.md         replaces or adds ~/.claude/agents/<n
 machines/<profile>/hooks/<name>.sh          replaces or adds ~/.claude/hooks/<name>.sh
 machines/<profile>/skills/<name>/           replaces or adds ~/.agents/skills/<name>/
 machines/<profile>/<kind>/<name>.disabled   hides the shared <name> on this machine (empty file)
+machines/<profile>/skills/<name>.use        adds the skill kept once in machines/_shared/skills/<name>/ (empty file)
 machines/<profile>/CLAUDE.append.md         appended to ~/.claude/CLAUDE.md
 ```
 
-The profile name is the hostname unless `machines/<hostname>.conf` has a `PROFILE=<name>` line.
+The profile name is the hostname unless `machines/<hostname>.conf` has a `PROFILE=<name>` line. `_shared` is reserved and cannot be a profile or hostname. A real `skills/<name>/` folder beats the pooled one, and `<name>.disabled` beats `.use`.
 
 ```bash
 claude-sync.sh profile list              # this machine's profile and its contents

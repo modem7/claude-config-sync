@@ -3,7 +3,8 @@
 Claude Code discovers skills under ~/.claude/skills, but only ~/.agents/skills
 is tracked. As there, the tracked set
 is the skill folders in the repo's dot-agents/skills plus the machine
-profile's skills/, minus the names the profile disables (tracked_skills);
+profile's skills/ and its <name>.use pool markers, minus the names the
+profile disables (tracked_skills);
 a folder that is only in <agents_home>/skills gets no link. Links are symlinks on POSIX and directory
 junctions on Windows. A real directory is never replaced or removed.
 """
@@ -15,6 +16,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 _DISABLED = ".disabled"
+_USE = ".use"
 
 
 def _is_link(path: Path) -> bool:
@@ -68,9 +70,11 @@ def _points_into(target: Path | None, root: Path) -> bool:
 def tracked_skills(repo: Path, profile_dir: Path | None = None) -> tuple[list[str], list[str]]:
     """(tracked, disabled) skill names, as bash wire_skill_symlinks works them
     out: the folders in <repo>/dot-agents/skills and <profile_dir>/skills,
-    minus the names the profile disables with a <name>.disabled marker."""
+    plus the pool skills it uses with a <name>.use marker, minus the names
+    the profile disables with a <name>.disabled marker."""
     roots = [Path(repo) / "dot-agents" / "skills"]
     disabled: set[str] = set()
+    names: set[str] = set()
     if profile_dir is not None:
         pskills = Path(profile_dir) / "skills"
         roots.append(pskills)
@@ -78,7 +82,8 @@ def tracked_skills(repo: Path, profile_dir: Path | None = None) -> tuple[list[st
             disabled = {
                 e.name.removesuffix(_DISABLED) for e in pskills.iterdir() if e.name.endswith(_DISABLED)
             }
-    names: set[str] = set()
+            names = {e.name.removesuffix(_USE) for e in pskills.iterdir() if e.name.endswith(_USE)}
+            names -= {"", ".", ".."}
     for root in roots:
         if root.is_dir():
             names.update(e.name for e in root.iterdir() if e.is_dir() and not e.name.endswith(_DISABLED))

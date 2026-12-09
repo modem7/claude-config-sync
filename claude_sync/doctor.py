@@ -750,6 +750,14 @@ def doctor_profile(ctx: SyncCtx, report: Callable[[str], None], remediate: bool)
                 f"machines/{name}/{kind}/{entry}.disabled hides nothing: there is no shared {kind}"
                 f" entry called {entry}. Delete the marker."
             )
+    missing = profile.profile_missing_pool_skills(ctx.repo, name)
+    for entry in missing:
+        report(
+            f"machines/{name}/skills/{entry}{profile.USE} uses no skill: there is no"
+            f" machines/{profile.POOL}/skills/{entry}/. Add it there or delete the marker."
+        )
+    if missing:
+        return  # a clean apply would fail, so there is nothing to compare with
 
     mismatches = _read_only(
         f"compare the live config with profile '{name}'",
@@ -858,7 +866,7 @@ def _valid(name: str) -> str:
     if not profile.profile_valid_name(_need(name)):
         raise Fail(
             f"Not a valid profile name: {name}",
-            hint="  Use only letters, digits, '.', '_' and '-' (not '.' or '..').",
+            hint=f"  Use only {profile.NAME_RULE}.",
         )
     return name
 

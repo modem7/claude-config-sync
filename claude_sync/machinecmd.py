@@ -36,7 +36,7 @@ def machine(ctx: SyncCtx, stack: ExitStack, args: list[str]) -> None:
     if not profile.profile_valid_name(name):
         raise Fail(
             f"Not a valid machine name: {name}",
-            hint="  Use only letters, digits, '.', '_' and '-' (not '.' or '..').",
+            hint=f"  Use only {profile.NAME_RULE}.",
         )
     if action == "show" and not rest:
         _show(ctx, name)
@@ -161,7 +161,7 @@ def _tier(ctx: SyncCtx, name: str, tier: str, project: str | None) -> None:
 
 def _profile(ctx: SyncCtx, name: str, prof: str) -> None:
     if not profile.profile_valid_name(prof):
-        raise Fail(f"Not a valid profile name: {prof}", hint="  Use only letters, digits, '.', '_' and '-'.")
+        raise Fail(f"Not a valid profile name: {prof}", hint=f"  Use only {profile.NAME_RULE}.")
     if prof != name and not profile.profile_dir(ctx.repo, prof).is_dir():
         raise Fail(
             f"No profile called '{prof}': machines/{prof}/ does not exist.",

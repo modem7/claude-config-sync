@@ -921,3 +921,21 @@ def test_doctor_in_a_cloud_session_does_not_fetch(world):
     assert rc == 0, out
     assert "could not reach the remote" not in out
     assert "not checking the upstream" in out
+
+
+def test_doctor_reports_a_use_marker_with_no_pool_skill(pworld):
+    a = pworld.machine("a")
+    (profile_dir(a) / "agents").mkdir(parents=True)
+    (profile_dir(a) / "agents" / "helper.md").write_bytes(b"host-a helper\n")
+    pworld.sync_as(a, "sync")
+    (profile_dir(a) / "skills").mkdir(parents=True)
+    (profile_dir(a) / "skills" / "ghost.use").write_bytes(b"")
+
+    rc, out = run_doctor(pworld, a)
+
+    assert rc != 0
+    assert (
+        "ISSUE: machines/host-a/skills/ghost.use uses no skill: there is no"
+        " machines/_shared/skills/ghost/. Add it there or delete the marker." in out
+    )
+    assert "Traceback" not in out and "could not compare" not in out

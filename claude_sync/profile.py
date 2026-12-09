@@ -7,11 +7,21 @@ skills and CLAUDE.md without changing the shared files:
   machines/<profile>/hooks/<entry>             replaces/adds ~/.claude/hooks/<entry>
   machines/<profile>/skills/<entry>/           replaces/adds ~/.agents/skills/<entry>/
   machines/<profile>/<kind>/<entry>.disabled   hides the shared <entry> on this machine
+  machines/<profile>/skills/<entry>.use        copies machines/_shared/skills/<entry>/
   machines/<profile>/CLAUDE.append.md          appended to ~/.claude/CLAUDE.md
 
 The profile name is PROFILE= in machines/<hostname>.conf, else the hostname.
 An entry is a top-level name in the kind folder; a whole skill folder is
 replaced, never merged.
+
+Shared skill pool: machines/_shared/skills/ holds one copy of each skill
+that some machines use. A `<entry>.use` marker in a profile's skills/
+folder picks one, and it is then handled like a profile entry: applied,
+owned, recorded in the stamp, and removed again once the marker goes. A
+real skills/<entry>/ folder in the profile wins over the pool, and a
+.disabled marker wins over both. A marker with no pool skill fails the
+apply. `_shared` is reserved, so it is never a profile name. Only skills
+use the pool.
 
 - apply: after the shared files are mirrored into place, copy each profile
   entry over the live path, delete disabled entries, and append
@@ -23,6 +33,8 @@ replaced, never merged.
   never deleted for it). A live owned entry is copied back into the profile
   only when it differs from the stamp's snapshot, i.e. it was edited locally
   since the last apply. No snapshot means "not applied yet", not "edited".
+  A pooled skill goes back into machines/_shared/skills/ instead, as the
+  profile holds no copy of it.
 
 CLAUDE.md is handled as bytes. The marker is a whole line: the first line
 whose bytes are exactly MARKER (a CRLF marker line does not match, as with
@@ -64,6 +76,10 @@ APPEND_FILE = "CLAUDE.append.md"
 STAMP_NAME = ".claude-sync-applied-profile"
 NAME_FILE = ".profile-name"
 DISABLED = ".disabled"
+USE = ".use"
+POOL = "_shared"
+# The name rule, for hints wherever profile_valid_name refuses a name.
+NAME_RULE = f"letters, digits, '.', '_' and '-' (not '.' or '..'; '{POOL}' is reserved)"
 _VALID = re.compile(r"[A-Za-z0-9._-]+")
 _HOOK_REF = re.compile(r"\.claude[/\\]hooks[/\\]([A-Za-z0-9._-]+)")
 LINUX_ONLY_SUFFIX = ".sh"
@@ -82,14 +98,19 @@ def profile_stamp_dir(claude_home: Path) -> Path:
 
 
 def profile_valid_name(name: str) -> bool:
-    return bool(_VALID.fullmatch(name)) and name not in (".", "..")
+    """Also false for the pool's reserved name, in any case."""
+    return (
+        bool(_VALID.fullmatch(name))
+        and name not in (".", "..")
+        and name.casefold() != POOL.casefold()
+    )
 
 
 def _check_name(name: str) -> None:
     if not profile_valid_name(name):
         raise Fail(
             f"'{name}' is not a valid profile name.",
-            hint="Use only letters, digits, '.', '_' and '-' (not '.' or '..'),"
+            hint=f"Use only {NAME_RULE},"
             " and fix PROFILE= in machines/<hostname>.conf or CLAUDE_SYNC_PROFILE.",
         )
 
@@ -107,8 +128,18 @@ def profile_dir(repo: Path, profile: str) -> Path:
     is invalid, or a profile folder that is a link or resolves outside
     machines/, raises Fail."""
     _check_name(profile)
+    return _machines_child(repo, profile)
+
+
+def profile_pool_dir(repo: Path) -> Path:
+    """machines/_shared/skills, the shared skill pool. Raises Fail when
+    machines/_shared is a link or resolves outside machines/."""
+    return _machines_child(repo, POOL) / "skills"
+
+
+def _machines_child(repo: Path, name: str) -> Path:
     machines = check_real_dir(Path(repo) / "machines")
-    pdir = machines / profile
+    pdir = machines / name
     if os.path.lexists(pdir) and (
         pdir.is_symlink()
         or pdir.is_junction()
@@ -147,9 +178,13 @@ def _names(folder: Path) -> list[str]:
         return []
 
 
+def _is_marker(kind: str, name: str) -> bool:
+    return name.endswith(DISABLED) or (kind == "skills" and name.endswith(USE))
+
+
 def profile_entries(pdir: Path, kind: str) -> list[str]:
     """Names pdir/kind replaces or adds."""
-    return [n for n in _names(Path(pdir) / kind) if not n.endswith(DISABLED)]
+    return [n for n in _names(Path(pdir) / kind) if not _is_marker(kind, n)]
 
 
 def profile_disabled(pdir: Path, kind: str) -> list[str]:
@@ -161,6 +196,20 @@ def profile_disabled(pdir: Path, kind: str) -> list[str]:
     ]
 
 
+def profile_used(pdir: Path) -> list[str]:
+    """Pool skills pdir asks for with skills/<name>.use markers. A marker
+    whose name would be empty, '.' or '..' is ignored: it names no skill."""
+    names = [n.removesuffix(USE) for n in _names(Path(pdir) / "skills") if n.endswith(USE)]
+    return [n for n in names if n not in ("", ".", "..")]
+
+
+def profile_pooled(pdir: Path) -> list[str]:
+    """The .use names apply copies from the pool: not disabled, and not
+    beaten by a real entry of the same name in the profile."""
+    skip = set(profile_entries(pdir, "skills")) | set(profile_disabled(pdir, "skills"))
+    return [n for n in profile_used(pdir) if n not in skip]
+
+
 def profile_owned_names(
     repo: Path, claude_home: Path, profile: str, kind: str
 ) -> list[str]:
@@ -170,7 +219,22 @@ def profile_owned_names(
     for d in (profile_dir(repo, profile), profile_stamp_dir(claude_home)):
         names.update(profile_entries(d, kind))
         names.update(profile_disabled(d, kind))
+        if kind == "skills":
+            names.update(profile_used(d))
     return sorted(names)
+
+
+def profile_live_markers(claude_home: Path, agents_home: Path) -> dict[str, set[str]]:
+    """Marker names (.disabled, and .use for skills) found in the live
+    folders, per kind. An older apply could copy a marker there; capture
+    must never put one into the shared copy."""
+    return {
+        kind: {
+            n for n in _names(profile_live_dir(claude_home, agents_home, kind))
+            if _is_marker(kind, n)
+        }
+        for kind in KINDS
+    }
 
 
 def profile_excludes(
@@ -391,9 +455,9 @@ def _unapply(claude_home: Path, agents_home: Path, backup: Backup | None = None)
 
 
 def _refuse_linked_profile(repo: Path, profile: str, outcome: str) -> None:
-    """Raise Fail for a bad name, or when machines/<profile>/ is or holds a
-    link that _refusal refuses: apply would copy through it, and capture
-    would write back through it."""
+    """Raise Fail for a bad name, or when machines/<profile>/, or a pool
+    skill it uses, is or holds a link that _refusal refuses: apply would
+    copy through it, and capture would write back through it."""
     pdir = profile_dir(repo, profile)  # refuses a pdir that is itself a link
     if not pdir.is_dir():
         return
@@ -407,12 +471,57 @@ def _refuse_linked_profile(repo: Path, profile: str, outcome: str) -> None:
             hint=f"Replace it with a real file or folder in machines/{profile}/,"
             f" then run the sync again. {outcome}",
         )
+    pooled = profile_pooled(pdir)
+    if not pooled:
+        return
+    pool = profile_pool_dir(repo)  # refuses a machines/_shared that is a link
+    reason = f"link to a folder or missing target: {pool}" if _is_link(pool) else None
+    for name in pooled:
+        if reason:
+            break
+        try:
+            reason = _refusal(pool / name, repo) if os.path.lexists(pool / name) else None
+        except OSError as e:
+            reason = str(e)
+    if reason:
+        raise Fail(
+            f"the shared skill pool holds a {reason}",
+            hint=f"Replace it with a real file or folder in machines/{POOL}/skills/,"
+            f" then run the sync again. {outcome}",
+        )
+
+
+def profile_missing_pool_skills(repo: Path, profile: str) -> list[str]:
+    """The .use names apply would copy that the pool lacks."""
+    pdir = profile_dir(repo, profile)
+    if not pdir.is_dir():
+        return []
+    pooled = profile_pooled(pdir)
+    pool = profile_pool_dir(repo) if pooled else None
+    return [n for n in pooled if not (pool / n).is_dir()]
+
+
+def profile_check_pool_skills(repo: Path, profile: str) -> None:
+    """Raise Fail when a .use marker names a skill the pool lacks. The
+    sync runs it before anything on the machine changes; _apply runs it
+    again after the stamp is dropped, as a backstop, so a stale stamp never
+    makes capture write shared copies back into the profile."""
+    missing = profile_missing_pool_skills(repo, profile)
+    if missing:
+        raise Fail(
+            f"profile '{profile}' uses pool skill(s) that do not exist:"
+            f" {', '.join(missing)} (no machines/{POOL}/skills/<name>/).",
+            hint=f"Add the skill under machines/{POOL}/skills/, or delete"
+            f" machines/{profile}/skills/<name>{USE}, then run the sync again."
+            " The profile was not applied.",
+        )
 
 
 def profile_apply(repo: Path, claude_home: Path, agents_home: Path, profile: str) -> None:
     """Copy the profile over the live files (after sync_apply) and record it.
-    Raises Fail for a bad name, a profile that holds a link, or a failed
-    copy; the first two before anything on the machine changes."""
+    Raises Fail for a bad name, a profile that holds a link, a .use marker
+    with no pool skill, or a failed copy; the first two before anything on
+    the machine changes, the third after the stamp is dropped."""
     _refuse_linked_profile(repo, profile, "Nothing was applied.")
     _guard(
         f"apply profile '{profile}'",
@@ -431,6 +540,7 @@ def _apply(repo: Path, claude_home: Path, agents_home: Path, profile: str) -> No
     # "not applied yet" and leaves the profile alone.
     _remove(stamp)
     _remove(stamp_tmp)
+    profile_check_pool_skills(repo, profile)
 
     # A block left from an earlier apply must never be appended twice.
     base = claude_md.read_bytes() if claude_md.is_file() else None
@@ -441,6 +551,8 @@ def _apply(repo: Path, claude_home: Path, agents_home: Path, profile: str) -> No
     if not pdir.is_dir():
         return
 
+    pooled = profile_pooled(pdir)
+    pool = profile_pool_dir(repo) if pooled else None
     for kind in KINDS:
         live = profile_live_dir(claude_home, agents_home, kind)
         for name in profile_entries(pdir, kind):
@@ -448,6 +560,10 @@ def _apply(repo: Path, claude_home: Path, agents_home: Path, profile: str) -> No
                 continue
             live.mkdir(parents=True, exist_ok=True)
             _copy_entry(pdir / kind / name, live / name, repo)
+        if kind == "skills" and pool is not None:
+            for name in pooled:
+                live.mkdir(parents=True, exist_ok=True)
+                _copy_entry(pool / name, live / name, repo)
         # Markers go last, so a marker wins over an entry of the same name.
         for name in profile_disabled(pdir, kind):
             _remove(live / name)
@@ -457,6 +573,10 @@ def _apply(repo: Path, claude_home: Path, agents_home: Path, profile: str) -> No
         _write_bytes(claude_md, (base or b"") + b"\n" + MARKER + b"\n" + append.read_bytes())
 
     _copy_entry(pdir, stamp_tmp, repo)
+    if pool is not None:
+        # Recorded like a profile entry: stamp/skills/<name>/ next to its marker.
+        for name in pooled:
+            _copy_entry(pool / name, stamp_tmp / "skills" / name, repo)
     for name in profile_entries(stamp_tmp, "hooks"):
         if _skipped("hooks", name):
             _remove(stamp_tmp / "hooks" / name)
@@ -478,9 +598,10 @@ def profile_capture(
     memory_delete: bool = True,
 ) -> None:
     """sync_capture without the owned names, CLAUDE.md without the append
-    block, and local edits to owned entries written back into the profile.
-    update_stamp=True (the real capture, not a dry run into a scratch tree)
-    also records written-back entries as applied. memory_dir=None and
+    block, and local edits to owned entries written back into the profile
+    (pooled skills into the pool). update_stamp=True (the real capture,
+    not a dry run into a scratch tree) also records written-back entries
+    as applied. memory_dir=None and
     memory_delete are passed on to sync_capture (the basic tier, and memory
     adoption). Raises Fail for a bad name, a profile that holds a link, or
     a failed copy; the first two before anything in the repo changes."""
@@ -496,6 +617,8 @@ def _capture(
     repo, claude_home, agents_home, memory_dir, profile, update_stamp, memory_delete=True
 ) -> None:
     excludes = profile_excludes(repo, claude_home, profile)
+    for kind, names in profile_live_markers(claude_home, agents_home).items():
+        excludes[kind] |= names
     sync_capture(
         claude_home, agents_home, repo, excludes,
         memory_dir=memory_dir, memory_delete=memory_delete,
@@ -514,8 +637,9 @@ def _writeback(
 ) -> bool:
     """Find owned entries (and the append block) edited locally since the
     last apply. mode "check" stops at the first; "write" copies each back
-    into the profile; "write-stamp" also refreshes the stamp so the live copy
-    counts as applied. True when there was at least one."""
+    into the profile, or a pooled skill into the pool; "write-stamp" also
+    refreshes the stamp so the live copy counts as applied. True when
+    there was at least one."""
     pdir = profile_dir(repo, profile)
     stamp = profile_stamp_dir(claude_home)
     if not (pdir.is_dir() and stamp.is_dir()):
@@ -546,6 +670,23 @@ def _writeback(
             _copy_entry(live, pdir / kind / name, home)
             if mode == "write-stamp":
                 _copy_entry(live, snap, home)
+
+    # Pooled skills: the edit goes back into the pool. A pool skill gone
+    # since the last apply is not brought back; the next apply reports it.
+    pooled = profile_pooled(pdir)
+    pool = profile_pool_dir(repo) if pooled else None
+    for name in pooled:
+        snap, live = stamp / "skills" / name, Path(agents_home) / "skills" / name
+        if not (snap.exists() and live.exists() and (pool / name).is_dir()):
+            continue
+        if not _copyable(live, Path(agents_home)) or _same(snap, live):
+            continue
+        found = True
+        if mode == "check":
+            return True
+        _copy_entry(live, pool / name, Path(agents_home))
+        if mode == "write-stamp":
+            _copy_entry(live, snap, Path(agents_home))
 
     append, snap = pdir / APPEND_FILE, stamp / APPEND_FILE
     claude_md = Path(claude_home) / "CLAUDE.md"
@@ -685,6 +826,11 @@ def profile_describe(repo: Path, profile: str) -> str:
                 lines.append(f"  {kind}/{name}  (replaces the shared one)")
             else:
                 lines.append(f"  {kind}/{name}  (machine-only)")
+        if kind == "skills":
+            off = set(profile_disabled(pdir, kind))
+            for name in profile_used(pdir):
+                if name not in off:
+                    lines.append(f"  {kind}/{name}  (from the shared pool)")
         for name in profile_disabled(pdir, kind):
             lines.append(f"  {kind}/{name}  (disabled)")
     if (pdir / APPEND_FILE).is_file():

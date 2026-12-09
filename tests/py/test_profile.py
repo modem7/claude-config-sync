@@ -878,3 +878,249 @@ def test_capture_refuses_a_linked_profile_folder_before_writing_back(env, tmp_pa
     assert "agents" in info.value.message and info.value.hint
     assert (outside / "helper.md").read_bytes() == b"outside\n"
     assert not (env.repo / "dot-claude/agents/new.md").exists()  # nothing captured
+
+
+# ── shared skill pool: machines/_shared/skills/<name>/ and <name>.use ────
+
+
+def _pool(e):
+    return e.repo / "machines" / profile.POOL / "skills"
+
+
+def test_pool_name_is_reserved(env):
+    assert not profile_valid_name(profile.POOL)
+    assert not profile_valid_name(profile.POOL.upper())  # same folder on a case-blind disk
+    with pytest.raises(Fail) as info:
+        profile.profile_dir(env.repo, profile.POOL)
+    assert "reserved" in info.value.hint
+    machineconf.write_machine_profile(env.repo, "host-a", profile.POOL)
+    with pytest.raises(Fail):
+        profile_resolve_name(env.repo, "host-a")
+
+
+def test_use_markers_are_not_entries_and_are_owned(env):
+    _write(env.pa / "skills/pooled.use", b"")
+    _write(env.pa / "skills/only-a/SKILL.md", "x\n")
+    assert profile_entries(env.pa, "skills") == ["only-a"]
+    assert profile.profile_used(env.pa) == ["pooled"]
+    assert profile_owned_names(env.repo, env.claude, "host-a", "skills") == ["only-a", "pooled"]
+    # A marker that names no skill is ignored.
+    for odd in (".use", "..use", "...use"):
+        _write(env.pa / "skills" / odd, b"")
+    assert profile.profile_used(env.pa) == ["pooled"]
+    # Only skills use the pool: elsewhere a .use name is a plain entry.
+    _write(env.pa / "agents/x.use", b"")
+    assert profile_entries(env.pa, "agents") == ["x.use"]
+
+
+def test_apply_copies_a_pooled_skill_and_records_it(env):
+    start_machine(env)
+    _write(_pool(env) / "pooled/SKILL.md", "pool skill\n")
+    _write(_pool(env) / "unused/SKILL.md", "not for host-a\n")
+    _write(env.pa / "skills/pooled.use", b"")
+
+    simulate_sync(env)
+
+    skills = env.agents / "skills"
+    assert (skills / "pooled/SKILL.md").read_bytes() == b"pool skill\n"
+    assert not (skills / "unused").exists()
+    assert not (skills / "pooled.use").exists()
+    stamp = profile_stamp_dir(env.claude)
+    assert (stamp / "skills/pooled/SKILL.md").read_bytes() == b"pool skill\n"
+    assert profile_entries(stamp, "skills") == ["pooled"]
+    assert profile_live_mismatches(env.repo, env.claude, env.agents, "host-a") == []
+    assert not profile_has_local_edits(env.repo, env.claude, env.agents, "host-a")
+    assert "skills/pooled  (from the shared pool)" in profile_describe(env.repo, "host-a")
+
+
+def test_a_missing_pool_skill_fails_with_its_name_and_reads_as_not_applied(env):
+    start_machine(env)
+    _write(env.pa / "agents/helper.md", "host-a helper\n")
+    apply_all(env)
+    _write(env.pa / "skills/ghost.use", b"")
+
+    with pytest.raises(Fail) as info:
+        profile_apply(env.repo, env.claude, env.agents, "host-a")
+    assert "ghost" in info.value.message and "host-a" in info.value.message
+    assert info.value.hint
+    assert not (env.agents / "skills/ghost").exists()
+    # The stamp is gone, so capture leaves the profile alone (see below).
+    assert not profile_stamp_dir(env.claude).exists()
+
+
+def test_a_failed_pool_apply_never_clobbers_the_profile_on_the_next_sync(env):
+    start_machine(env)
+    _write(env.pa / "agents/helper.md", "host-a helper\n")
+    apply_all(env)
+    _write(env.pa / "skills/ghost.use", b"")
+    # A real sync unapplies and mirrors the shared copy before profile_apply.
+    with pytest.raises(Fail):
+        apply_all(env)
+    assert (env.claude / "agents/helper.md").read_bytes() == b"shared helper\n"
+
+    (env.pa / "skills/ghost.use").unlink()
+    simulate_sync(env)
+
+    assert (env.pa / "agents/helper.md").read_bytes() == b"host-a helper\n"
+    assert (env.repo / "dot-claude/agents/helper.md").read_bytes() == b"shared helper\n"
+    assert (env.claude / "agents/helper.md").read_bytes() == b"host-a helper\n"
+
+
+def test_a_profile_folder_beats_a_pool_skill_of_the_same_name(env):
+    start_machine(env)
+    _write(_pool(env) / "pooled/SKILL.md", "pool skill\n")
+    _write(env.pa / "skills/pooled/SKILL.md", "host-a copy\n")
+    _write(env.pa / "skills/pooled.use", b"")
+
+    simulate_sync(env)
+
+    assert (env.agents / "skills/pooled/SKILL.md").read_bytes() == b"host-a copy\n"
+    # An edit goes to the profile copy, never the pool.
+    _write(env.agents / "skills/pooled/SKILL.md", "edited\n")
+    simulate_sync(env)
+    assert (env.pa / "skills/pooled/SKILL.md").read_bytes() == b"edited\n"
+    assert (_pool(env) / "pooled/SKILL.md").read_bytes() == b"pool skill\n"
+
+
+def test_disabled_beats_use(env):
+    start_machine(env)
+    _write(_pool(env) / "pooled/SKILL.md", "pool skill\n")
+    _write(env.pa / "skills/pooled.use", b"")
+    _write(env.pa / "skills/pooled.disabled", b"")
+    _write(env.pa / "skills/gone.use", b"")  # disabled too, so no pool copy is needed
+    _write(env.pa / "skills/gone.disabled", b"")
+
+    simulate_sync(env)
+
+    assert not (env.agents / "skills/pooled").exists()
+    assert not (env.agents / "skills/gone").exists()
+    described = profile_describe(env.repo, "host-a")
+    assert "skills/pooled  (disabled)" in described
+    assert "pooled  (from the shared pool)" not in described
+
+
+def test_unmarking_removes_the_pooled_skill(env):
+    start_machine(env)
+    _write(_pool(env) / "pooled/SKILL.md", "pool skill\n")
+    _write(env.pa / "skills/pooled.use", b"")
+    simulate_sync(env)
+    assert (env.agents / "skills/pooled").is_dir()
+
+    (env.pa / "skills/pooled.use").unlink()
+    simulate_sync(env)
+
+    assert not (env.agents / "skills/pooled").exists()
+    assert (_pool(env) / "pooled/SKILL.md").read_bytes() == b"pool skill\n"
+    assert not (env.repo / "dot-agents/skills/pooled").exists()
+
+
+def test_capture_keeps_a_use_name_out_of_the_shared_copy(env):
+    start_machine(env)
+    _write(_pool(env) / "pooled/SKILL.md", "pool skill\n")
+    _write(_pool(env) / "shared-skill/SKILL.md", "pool version\n")
+    _write(env.pa / "skills/pooled.use", b"")
+    _write(env.pa / "skills/shared-skill.use", b"")
+
+    assert profile_excludes(env.repo, env.claude, "host-a")["skills"] == {"pooled", "shared-skill"}
+    simulate_sync(env)
+    simulate_sync(env)
+
+    shared = env.repo / "dot-agents/skills"
+    assert not (shared / "pooled").exists()
+    assert (shared / "shared-skill/SKILL.md").read_bytes() == b"shared skill\n"
+    assert (shared / "shared-skill/notes.md").is_file()
+    assert (env.agents / "skills/shared-skill/SKILL.md").read_bytes() == b"pool version\n"
+
+
+def test_a_live_edit_goes_back_to_the_pool(env):
+    start_machine(env)
+    _write(_pool(env) / "pooled/SKILL.md", "pool skill\n")
+    _write(env.pa / "skills/pooled.use", b"")
+    simulate_sync(env)
+
+    _write(env.agents / "skills/pooled/SKILL.md", "edited here\n")
+    _write(env.agents / "skills/pooled/extra.md", "new file\n")
+    assert profile_has_local_edits(env.repo, env.claude, env.agents, "host-a")
+    simulate_sync(env)
+
+    assert (_pool(env) / "pooled/SKILL.md").read_bytes() == b"edited here\n"
+    assert (_pool(env) / "pooled/extra.md").read_bytes() == b"new file\n"
+    assert not (env.pa / "skills/pooled").exists()
+    assert (env.pa / "skills/pooled.use").is_file()
+    assert not (env.repo / "dot-agents/skills/pooled").exists()
+    assert not profile_has_local_edits(env.repo, env.claude, env.agents, "host-a")
+    assert profile_live_mismatches(env.repo, env.claude, env.agents, "host-a") == []
+
+
+def test_an_untouched_pooled_skill_follows_the_pool(env):
+    start_machine(env)
+    _write(_pool(env) / "pooled/SKILL.md", "pool skill\n")
+    _write(env.pa / "skills/pooled.use", b"")
+    simulate_sync(env)
+    # Another machine changed the pool; this one made no local edit.
+    _write(_pool(env) / "pooled/SKILL.md", "pool skill v2\n")
+    simulate_sync(env)
+    assert (env.agents / "skills/pooled/SKILL.md").read_bytes() == b"pool skill v2\n"
+    assert (_pool(env) / "pooled/SKILL.md").read_bytes() == b"pool skill v2\n"
+
+
+@pytest.mark.skipif(not POSIX, reason="symlinks need POSIX in tests")
+def test_a_link_in_the_pool_is_refused_before_anything_changes(env, tmp_path):
+    _write(tmp_path / "outside.md", "outside the repo\n")
+    start_machine(env)
+    _write(env.pa / "agents/helper.md", "host-a helper\n")
+    apply_all(env)
+    _write(env.pa / "agents/helper.md", "host-a helper v2\n")
+    _write(_pool(env) / "pooled/SKILL.md", "x\n")
+    (_pool(env) / "pooled/ref.md").symlink_to(tmp_path / "outside.md")
+    _write(env.pa / "skills/pooled.use", b"")
+
+    with pytest.raises(Fail) as info:
+        profile_apply(env.repo, env.claude, env.agents, "host-a")
+    assert "ref.md" in info.value.message and info.value.hint
+    assert (env.claude / "agents/helper.md").read_bytes() == b"host-a helper\n"
+    assert not (env.agents / "skills/pooled").exists()
+    with pytest.raises(Fail):
+        profile_capture(env.repo, env.claude, env.agents, env.memory, "host-a", update_stamp=True)
+
+
+@pytest.mark.skipif(not POSIX, reason="symlinks need POSIX in tests")
+def test_a_pool_folder_that_is_a_link_is_refused(env, tmp_path):
+    outside = tmp_path / "outside-pool"
+    _write(outside / "skills/pooled/SKILL.md", "outside\n")
+    _write(env.repo / "machines/.gitkeep", b"")
+    (env.repo / "machines" / profile.POOL).symlink_to(outside)
+    _write(env.pa / "skills/pooled.use", b"")
+    start_machine(env)
+
+    with pytest.raises(Fail):
+        profile_apply(env.repo, env.claude, env.agents, "host-a")
+    assert not (env.agents / "skills/pooled").exists()
+    with pytest.raises(Fail):
+        profile_capture(env.repo, env.claude, env.agents, env.memory, "host-a", update_stamp=True)
+    assert (outside / "skills/pooled/SKILL.md").read_bytes() == b"outside\n"
+
+
+@pytest.mark.parametrize("kind", ["agents", "hooks", "skills"])
+def test_capture_never_copies_a_live_marker_into_the_shared_copy(env, kind):
+    # As an older apply left them: marker files copied into the live folder.
+    start_machine(env)
+    live = profile.profile_live_dir(env.claude, env.agents, kind)
+    shared = profile.profile_shared_dir(env.repo, kind)
+    markers = ["x.disabled", "y.use"] if kind == "skills" else ["x.md.disabled"]
+    for name in markers:
+        _write(live / name, b"")
+
+    simulate_sync(env)
+    for name in markers:
+        assert not (shared / name).exists(), name
+
+    # A stale copy already in the shared tree, once removed there, is not re-added.
+    for name in markers:
+        _write(live / name, b"")
+        _write(shared / name, b"")
+    for name in markers:
+        (shared / name).unlink()
+    profile_capture(env.repo, env.claude, env.agents, env.memory, "host-a", update_stamp=True)
+    for name in markers:
+        assert not (shared / name).exists(), name

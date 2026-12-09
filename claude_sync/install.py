@@ -171,7 +171,7 @@ def _parse(argv: list[str], env: Mapping[str, str]) -> _Args:
     if args.profile and not profile.profile_valid_name(args.profile):
         raise Fail(
             f"Not a valid profile name: {args.profile}",
-            hint="Use only letters, digits, '.', '_' and '-' (not '.' or '..').",
+            hint=f"Use only {profile.NAME_RULE}.",
         )
     if args.tier:
         machineconf.check_tier(
@@ -392,7 +392,7 @@ def _main(argv: list[str], env: Mapping[str, str]) -> int:
     if not profile.profile_valid_name(host):
         raise Fail(
             f"Not a valid hostname: {host}",
-            hint="Set CLAUDE_SYNC_HOSTNAME to a name of letters, digits, '.', '_' and '-', then re-run.",
+            hint=f"Set CLAUDE_SYNC_HOSTNAME to a name of {profile.NAME_RULE}, then re-run.",
         )
 
     _check_project(args.project_path or env.get("CLAUDE_SYNC_PROJECT_PATH") or "")

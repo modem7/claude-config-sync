@@ -13,6 +13,7 @@ This repo syncs Claude Code's global config (`CLAUDE.md`, `settings.json`, `keyb
   - `machines/<hostname>.settings.json` (settings override)
   - `machines/<hostname>.secretscan-allow` (false positives for the secret scan at capture, `path:RULE` or `path:LINE:RULE`; see `docs/runbook.md`, "Secret scan at capture")
   - `machines/<profile>/` (agents, hooks, skills, `CLAUDE.append.md`, `NOTES.md`), see `claude_sync/profile.py`
+  - `machines/_shared/skills/<name>/` (a skill several profiles share, never published; a profile adds it with an empty `skills/<name>.use` marker; `_shared` is a reserved name)
 - `claude_sync/` holds the logic (standard library only), `tests/py/` its pytest tests. `tests/*.bats` test the provisioning scripts (`npm-tools.sh`, `gh-tools.sh`, `python-tools.sh`), the hooks and `weekly-review/`. `python3 -m claude_sync.publish` is the public mirror export.
 
 ## Rules

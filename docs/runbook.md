@@ -115,6 +115,10 @@ Use a separate worktree or clone, not the live clone. Push the branch, open a PR
 
 Put the file under `machines/<profile>/agents/`, `hooks/` or `skills/`, or add `<entry>.disabled` to hide a shared one, then run `claude-sync.sh sync` on that machine. If you disable a hook that `settings.json` wires in, also remove the wiring with `override add`, or `doctor` will flag it.
 
+## Share one skill between several profiles
+
+For a skill that should reach some machines but not every one, and must not be published, keep one copy in `machines/_shared/skills/<name>/`. Each profile that wants it adds an empty marker `machines/<profile>/skills/<name>.use`. The next `claude-sync.sh sync` on that machine copies the skill into place and links it. A real `machines/<profile>/skills/<name>/` folder beats the pool copy, and `<name>.disabled` beats `.use`. Deleting the marker removes the skill from that machine. A local edit to the live skill is written back to the pool copy, so every machine that uses it gets the change. `_shared` is reserved and cannot be a profile name. Agents and hooks have no pool.
+
 ## See what a sync would do
 
 Linux and macOS:
@@ -468,7 +472,7 @@ The report compares the registry with the live state and flags mismatches (for e
 The hooks call `~/claude-config/claude-sync.sh`, a shim that runs the Python. On every machine, check:
 
 - [ ] On every machine, check `python3 --version` is 3.12 or newer, in the shell the hooks run in (on Windows, Git Bash), not only in your own. `command -v python3` is not enough: the Windows Store stub is found on `PATH` but exits 9009 without running anything. Debian 12 ships 3.11, Ubuntu 22.04 3.10 and stock macOS 3.9; on those, every hook sync fails until a newer Python is installed.
-- [ ] On every machine, check the hostname (or `CLAUDE_SYNC_HOSTNAME`, if set) uses only letters, digits, `.`, `_` and `-`. The Python checks it on every command, so otherwise every hook sync fails with `Not a valid hostname`.
+- [ ] On every machine, check the hostname (or `CLAUDE_SYNC_HOSTNAME`, if set) uses only letters, digits, `.`, `_` and `-`, and is not `_shared` (reserved). The Python checks it on every command, so otherwise every hook sync fails with `Not a valid hostname`.
 - [ ] Run `claude-sync.sh doctor` once. A hook committed from Windows shows as "tracked without the exec bit"; fix each as the hint says (see "A sync seems stuck") and merge that PR first.
 - [ ] Check the Windows CI job is green, and walk the Windows checklist in `docs/python-port.md`, then run `docs/windows-manual-test.md`.
 - [ ] On Windows, after the first Python sync, delete once any real folders under `~/.claude/skills` that Git Bash's `ln -sfn` left as copies of `~/.agents/skills/<name>`. The Python only replaces links and junctions there, never a real folder, so those copies would stay stale.

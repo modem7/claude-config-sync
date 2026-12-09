@@ -222,3 +222,18 @@ def test_a_profile_entry_is_compared_and_named_where_capture_puts_it(world):
     _rc, out = run_doctor(a)
     assert "WARNING: secret scan: machines/host-a/hooks/own.sh:2: github-token" in out
     assert "dot-claude/hooks/own.sh" not in out
+
+
+def test_a_pooled_skill_is_named_where_capture_puts_it(world):
+    world.commit_on_origin(
+        {
+            "machines/_shared/skills/pooled/SKILL.md": b"pool skill\n",
+            "machines/host-a/skills/pooled.use": b"",
+        },
+        "pooled skill",
+    )
+    a = world.machine("a")
+    (a.agents / "skills" / "pooled" / "SKILL.md").write_text(f"pool skill\n{TOKEN}\n")
+    _rc, out = run_doctor(a)
+    assert "WARNING: secret scan: machines/_shared/skills/pooled/SKILL.md:2: github-token" in out
+    assert "dot-agents/skills/pooled" not in out

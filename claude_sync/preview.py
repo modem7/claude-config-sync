@@ -247,7 +247,7 @@ class _Session:
         if not profile.profile_valid_name(self.host):  # as cli.make_ctx
             raise Fail(
                 f"Not a valid hostname: {self.host}",
-                hint="Set CLAUDE_SYNC_HOSTNAME to a name of letters, digits, '.', '_' and '-', then re-run.",
+                hint=f"Set CLAUDE_SYNC_HOSTNAME to a name of {profile.NAME_RULE}, then re-run.",
             )
         # Bad values fail the real run, so they fail the preview too. The
         # copy keeps no backups; the real root is checked (read only) instead.
@@ -883,8 +883,7 @@ def _offline_begin(s: _Session, ctx: SyncCtx) -> None:
     if not gitflow._ok(ctx, "check-ref-format", "--branch", sb) or sb == ctx.default:
         raise Fail(
             f"'{sb}' can't be used as this machine's sync branch name.",
-            hint="  Set CLAUDE_SYNC_HOSTNAME to a simple name (letters, digits, '-', '.')"
-            " and re-run.",
+            hint=f"  Set CLAUDE_SYNC_HOSTNAME to a name of {profile.NAME_RULE} and re-run.",
         )
     gitflow.migrate_legacy_default(ctx)
     gitflow.adopt_remote_sync_branch(ctx)

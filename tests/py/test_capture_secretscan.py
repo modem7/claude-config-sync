@@ -548,3 +548,25 @@ def test_the_session_hook_never_fails_when_sync_exits_1(tmp_path, event):
     assert json.loads(result.stdout)["systemMessage"].startswith("claude-config sync failed")
     log = (home / ".claude" / "claude-config-sync.log").read_text()
     assert "held back" in log and f"{event} exit=1" in log
+
+
+def test_a_pooled_skill_edit_is_scanned_and_held_back(world):
+    world.commit_on_origin(
+        {
+            "machines/_shared/skills/pooled/SKILL.md": b"pool skill\n",
+            "machines/host-a/skills/pooled.use": b"",
+        },
+        "pooled skill",
+    )
+    a = world.machine("a")
+    live = a.agents / "skills" / "pooled" / "SKILL.md"
+    assert live.read_bytes() == b"pool skill\n"
+
+    live.write_text(f"pool skill\n{TOKEN}\n")
+    rc, out = world.cli(a, "sync")
+
+    assert rc == 1, out
+    assert "machines/_shared/skills/pooled/SKILL.md:2: github-token" in out
+    assert (a.repo / "machines/_shared/skills/pooled/SKILL.md").read_bytes() == b"pool skill\n"
+    assert TOKEN in live.read_text()  # live left alone
+    assert_never_committed(world, a)

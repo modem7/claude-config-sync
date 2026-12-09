@@ -169,6 +169,7 @@ def test_default_branch_name_is_never_a_sync_branch(world):
     rc, out = world.run(a, "push", ctx=a.ctx(hostname="../master"))
     assert rc == 1
     assert "can't be used as this machine's sync branch name" in out
+    assert "'_' and '-'" in out and "'_shared' is reserved" in out
 
 
 def test_unreachable_remote_is_a_fetch_failure_not_a_conflict(world):
@@ -1157,3 +1158,26 @@ def test_an_exec_bit_only_on_the_sync_branch_is_kept_without_a_file_mode(world):
     world.ok(a, "sync")
     assert git("-C", world.origin, "show", "sync/host-a:tools/run").stdout == "echo two\n"
     assert _mode(world.origin, "sync/host-a", "tools/run") == "100755"
+
+
+def test_a_missing_pool_skill_fails_apply_before_the_machine_changes(world):
+    world.seed_profiles()
+    a = world.machine("a")
+    pa = a.repo / "machines" / "host-a"
+    (pa / "agents").mkdir(parents=True)
+    (pa / "skills" / "only-a").mkdir(parents=True)
+    (pa / "agents" / "helper.md").write_bytes(b"host-a helper\n")
+    (pa / "skills" / "only-a" / "SKILL.md").write_bytes(b"host-a only\n")
+    world.sync_as(a, "sync")
+    stamp = a.claude / ".claude-sync-applied-profile"
+    stamp_before = sorted(p.relative_to(stamp).as_posix() for p in stamp.rglob("*"))
+    (pa / "skills" / "ghost.use").write_bytes(b"")
+
+    with pytest.raises(Fail) as info:
+        gitflow.apply_local_config(a.ctx(), None)
+
+    assert "ghost" in info.value.message and "host-a" in info.value.message
+    assert info.value.hint
+    assert (a.agents / "skills" / "only-a" / "SKILL.md").read_bytes() == b"host-a only\n"
+    assert (a.claude / "agents" / "helper.md").read_bytes() == b"host-a helper\n"
+    assert sorted(p.relative_to(stamp).as_posix() for p in stamp.rglob("*")) == stamp_before
