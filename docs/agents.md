@@ -39,7 +39,7 @@ Each agent is a Markdown file with frontmatter (`name`, `description`, `model`, 
 
 - **`search`** stops at paths and roles. It does not read file contents back to the caller.
 - **`audit`** starts from the last commit, so uncommitted work is invisible to it. Where there is no git repo to give it a worktree, it reviews the diff read-only and runs nothing. A machine without a repo needs a profile replacement without `isolation: worktree`; a profile can carry one.
-- **`script-writer`** checks names, paths and flags against the real files. Bash scripts start with `set -euo pipefail`.
+- **`script-writer`** checks names, paths and flags against the real files. Bash scripts start with `set -euo pipefail`. It calls the advisor tool at most once, as a final check.
 - **`code-reviewer`** reads the whole diff plus the callers and tests around it, and traces every finding to a concrete failing input before reporting it. It never edits, commits or comments on the PR. Use `audit` for the cheap pre-commit check and `shell-reviewer` for shell scripts.
 - **`pr-shepherd`** checks repo state first. It writes commit messages and PR bodies to a file and passes them with `-F` or `--body-file`, never a heredoc. `git push` runs alone, and any command naming the default branch runs in a separate call. Woodpecker is read from `WOODPECKER_SERVER` and `WOODPECKER_TOKEN`.
 - **`ci-debugger`** finds the first failing step, because later failures are usually fallout. It says whether the cause is a real bug, a flaky run, a stale cache or an expired secret, and backs it with a log line.
