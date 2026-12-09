@@ -215,6 +215,10 @@ explicit and robust to that.
 > changes reach other machines" in the README and rows 9 and 13-19 of
 > `docs/risks.md`.
 
+> **Note (2026-12-03):** when a pending change is set back so nothing is
+> left to share, `sync/<hostname>` is also deleted on origin, closing its
+> PR. See row 59 of `docs/risks.md`.
+
 `claude-sync.sh` supports `push`, `pull`, and `sync` (default, does both in
 a safe order):
 

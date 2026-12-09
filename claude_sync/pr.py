@@ -3,7 +3,9 @@
 Port of gh_repo_slug, gh_sync_pr_state, pr_fail, ensure_pr and do_push in
 claude-sync.sh. Only the sync branch is ever pushed (with a lease), the
 default branch is never touched, and a PR is never merged or set to
-auto-merge: a human merges.
+auto-merge: a human merges. When a pending change is set back before its
+PR is merged, origin's sync branch is deleted (with a lease), which closes
+the PR (withdraw_remote_branch, not in the bash).
 
 `CLAUDE_SYNC_GH` picks the gh binary, `CLAUDE_SYNC_GH_REPO` (owner/repo)
 sets the repo the PR is opened in when origin's URL does not show it. The
@@ -24,6 +26,8 @@ import tempfile
 from pathlib import Path
 
 from claude_sync.gitflow import (
+    WITHDRAWING,
+    WITHDRAWN,
     SyncCtx,
     _git,
     _hint,
@@ -471,14 +475,97 @@ def ensure_pr(ctx: SyncCtx, flags: list[tuple[str, str]] | None) -> None:
         raise Fail(f"could not record claude-sync.prVerified in {ctx.repo}.", hint=redact(result.stderr.strip()))
 
 
+def _remote_gone(ctx: SyncCtx, sb: str) -> bool:
+    """True only when origin answers that it has no branch `sb`."""
+    result = _git(ctx, "ls-remote", "--exit-code", "origin", f"refs/heads/{sb}")
+    return result.returncode == 2
+
+
+def _unset(ctx: SyncCtx, key: str) -> None:
+    if _config_get(ctx, key):
+        _git(ctx, "config", "--unset", key)
+
+
+def withdraw_tip(ctx: SyncCtx) -> str:
+    """The tip of origin's sync branch that do_push would delete now, else
+    "". Reads only, so the previews ask it too. Only this machine's own
+    change set back: no local sync branch, origin's tip is the one this
+    machine last pushed (not edited on GitHub since), origin's default
+    branch lacks its changes, and the run that dropped the local sync branch
+    recorded this tip as set back (WITHDRAWING, see
+    gitflow._note_withdrawal; kept until the deletion works). So a merged
+    PR's kept branch, or a closed PR's branch a fresh clone found, is never
+    deleted. Needs ctx.default."""
+    sb = sync_branch(ctx.hostname)
+    if has_sync_branch(ctx):
+        return ""
+    remote = _git(ctx, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{sb}")
+    remote_tip = remote.stdout.strip() if remote.returncode == 0 else ""
+    if not remote_tip or remote_tip != _config_get(ctx, "claude-sync.lastPushed"):
+        return ""
+    if remote_tip != _config_get(ctx, WITHDRAWING):
+        return ""
+    # changes_contained says False when it cannot tell (no merge base), which
+    # here would mean "delete": so make sure the comparison is real first.
+    default_ref = f"refs/remotes/origin/{ctx.default}" if ctx.default else ""
+    if not default_ref or _git(ctx, "merge-base", default_ref, remote_tip).returncode != 0:
+        return ""
+    if changes_contained(ctx, default_ref, remote_tip):
+        return ""
+    return remote_tip
+
+
+def withdraw_remote_branch(ctx: SyncCtx) -> None:
+    """Deletes origin's sync branch (with a lease) when withdraw_tip names
+    it, which closes its PR, so a set-back change can never be merged by
+    mistake. Anything else is left alone."""
+    sb = sync_branch(ctx.hostname)
+    remote_tip = withdraw_tip(ctx)
+    if not remote_tip:
+        _unset(ctx, WITHDRAWING)
+        return
+    deleted = _git(
+        ctx, "push", "-q", f"--force-with-lease=refs/heads/{sb}:{remote_tip}",
+        "origin", f":refs/heads/{sb}",
+    )  # fmt: skip
+    if deleted.returncode != 0:
+        if not _remote_gone(ctx, sb):
+            _show(deleted.stderr)
+            raise Fail(
+                f"nothing is pending on this machine any more, but deleting origin's {sb}"
+                f" (tip {remote_tip}) failed (see the git error above), so its PR is still open."
+                " Do not merge it.",
+                hint=_hint(
+                    f"  Fix the cause (network, auth, or {sb} changed on origin since the fetch) and"
+                    " re-run 'claude-sync.sh sync',",
+                    f"  or close the PR and delete {sb} on GitHub.",
+                ),
+            )
+        # Already gone on origin (deleted after the fetch): same outcome.
+        _git(ctx, "update-ref", "-d", f"refs/remotes/origin/{sb}", remote_tip)
+    _unset(ctx, WITHDRAWING)
+    _git(ctx, "config", WITHDRAWN, remote_tip)
+    _unset(ctx, "claude-sync.prVerified")
+    print(
+        f"claude-sync: nothing is pending any more (the change was set back on this machine), so"
+        f" origin's {sb} was deleted, which closes its PR. Old tip: {remote_tip}. To share it after"
+        f" all, push it back (git -C {ctx.repo} push origin {remote_tip}:refs/heads/{sb}), reopen"
+        " the PR and sync, or make the change again."
+    )
+
+
 def do_push(ctx: SyncCtx) -> None:
     """Pushes the sync branch (never the default branch) and makes sure its
-    PR is open. Does nothing when there is nothing pending or nothing new.
+    PR is open. Does nothing when there is nothing new. With no local sync
+    branch (nothing pending), origin's branch is deleted when this run set
+    back the change it holds (see withdraw_tip), else nothing is done.
     Overwriting origin's branch is fine when it holds what this machine last
     pushed, or nothing it lacks; anything else (an edit made on GitHub) is
-    kept and refused."""
+    kept and refused.
+    Needs ctx.default (set by begin_sync)."""
     sb = sync_branch(ctx.hostname)
     if not has_sync_branch(ctx):
+        withdraw_remote_branch(ctx)
         return
     if not has_origin(ctx.repo):
         raise Fail(
@@ -525,6 +612,8 @@ def do_push(ctx: SyncCtx) -> None:
                 hint=f"  Fix the cause (network, auth, or {sb} changed on origin since the fetch) and re-run 'claude-sync.sh sync'.",
             )
         _git(ctx, "config", "claude-sync.lastPushed", tip)
+        _unset(ctx, WITHDRAWING)
+        _unset(ctx, WITHDRAWN)
         print(f"claude-sync: pushed {sb}.")
     ensure_pr(ctx, flags)
 

@@ -55,6 +55,8 @@ Usage: claude-sync.sh [push|pull [--dry-run]|remote [--plugins] [--tools]|sync [
              There sync and pull run as remote, and push, bootstrap, override, profile, tier, machine (except 'machine NAME show')
              and the installer are refused. CLAUDE_SYNC_REMOTE=0 turns this off.
   Nothing is ever pushed to the default branch; changes reach other machines when the PR is merged.
+  A pending change set back before its PR is merged: the next sync, push, bootstrap, override, profile, tier,
+  machine or doctor remediate deletes sync/<hostname> on origin, closing the PR, and prints how to push it back.
   The PR step needs gh, logged in. CLAUDE_SYNC_GH=<path> picks the gh binary;
   CLAUDE_SYNC_GH_REPO=owner/repo sets the PR's repo when origin's URL doesn't show it (it must match
   the repo origin's push URL names, which is the one checked to be private before each push).
@@ -79,7 +81,8 @@ Usage: claude-sync.sh [push|pull [--dry-run]|remote [--plugins] [--tools]|sync [
   --dry-run  (sync, pull) run the real steps on a throwaway copy and list what would be captured and which
              live files would be added, changed or deleted. Nothing is changed: no fetch, lock, push or PR; it
              uses the origin/* refs from the last fetch, and PR state is unknown offline.
-  status     tier, profile, branch and PR state from local records, plus a dry run's counts. Always exits 0.
+  status     tier, profile, branch and PR state from local records, plus a dry run's counts and whether
+             the next sync would delete origin's branch. Always exits 0.
   diff       unified diff of the live config against what applying the clone would leave. settings.json,
              memory and MCP servers show names only unless --show-content; known secret shapes are redacted
              (not every secret). --exit-code exits 1 when they differ (and on an error).

@@ -5,11 +5,13 @@ on the real do_push too) plus the gh-missing and gh-not-logged-in messages.
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
 
 import pytest
-from helpers import git, refute, rev
+from helpers import git, has_ref, merge_sync_pr, refute, rev
 
 from claude_sync import pr
 from claude_sync.gitflow import SyncCtx
@@ -569,3 +571,291 @@ def test_do_push_without_a_sync_branch_does_nothing(world):
     pr.do_push(ctx)
     assert calls(world) == before
     assert isinstance(ctx, SyncCtx)
+
+
+# ── a pending change set back: origin's branch goes too ───────────────────
+
+
+def set_theme(m, value: str) -> None:
+    """Changes one key in the live settings.json."""
+    path = m.claude / "settings.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["theme"] = value
+    path.write_text(json.dumps(data) + "\n", encoding="utf-8", newline="\n")
+
+
+def origin_has(world, ref: str) -> bool:
+    return has_ref(world.origin, f"refs/heads/{ref}")
+
+
+def push_a_theme(world, a, cmd: str) -> str:
+    """Sets the theme on machine a and runs cmd: sync/host-a is on origin with
+    an open PR. Returns the pushed tip."""
+    set_theme(a, "light")
+    rc, out = world.cli(a, cmd)
+    assert rc == 0, out
+    assert origin_has(world, "sync/host-a")
+    assert '"light"' in git("-C", world.origin, "show", "sync/host-a:dot-claude/settings.json").stdout
+    assert (world.gh_state / "open-sync_host-a").is_file()
+    return rev(world.origin, "sync/host-a")
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["master-still", "master-moved"])
+@pytest.mark.parametrize("cmd", ["sync", "push"])
+def test_a_change_set_back_deletes_origins_sync_branch(world, cmd, moved):
+    """The setting is set back before the PR is merged: nothing is pending, so
+    origin's branch (and with it the PR) must go, or merging it would push
+    the withdrawn change to every machine."""
+    a = world.machine("a")
+    before = (a.claude / "settings.json").read_bytes()
+    tip = push_a_theme(world, a, cmd)
+    if moved:
+        world.commit_on_origin({"dot-claude/CLAUDE.md": b"# shared v2\n"}, "unrelated")
+    (a.claude / "settings.json").write_bytes(before)
+
+    rc, out = world.cli(a, cmd)
+    assert rc == 0, out
+    assert not origin_has(world, "sync/host-a"), out
+    assert tip in out
+    assert "deleted" in out
+    refute(["git", "-C", a.repo, "show-ref", "-q", "--verify", "refs/heads/sync/host-a"])
+    refute(["git", "-C", a.repo, "show-ref", "-q", "--verify", "refs/remotes/origin/sync/host-a"])
+
+    # Quiet from then on.
+    rc, out = world.cli(a, cmd)
+    assert rc == 0, out
+    assert "deleted" not in out
+
+
+SEED_SETTINGS = b'{"theme":"dark"}\n'
+
+
+def undo_theme(m) -> None:
+    """Puts the seeded settings.json back, byte for byte: a set-back."""
+    (m.claude / "settings.json").write_bytes(SEED_SETTINGS)
+
+
+def set_back(world, a, tip: str) -> str:
+    """Sets the theme back on machine a and syncs: origin's sync/host-a is
+    deleted. Returns the output. The fake gh does not close PRs itself, so
+    the PR is marked closed here, as GitHub would."""
+    undo_theme(a)
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert not origin_has(world, "sync/host-a"), out
+    assert tip in out
+    (world.gh_state / "open-sync_host-a").unlink()
+    with open(world.gh_state / "merged-sync_host-a", "a", encoding="utf-8", newline="\n") as f:
+        f.write(tip + "\n")  # "done": a closed PR had this tip
+    return out
+
+
+def edit_on_github(world, text: str) -> str:
+    """Commits an edit to origin's sync/host-a, as a GitHub web edit would.
+    Returns the new tip."""
+    work = world.tmp / "github-edit"
+    git("clone", "-q", "-c", "core.autocrlf=false", "-b", "sync/host-a", world.origin, work)
+    (work / "dot-claude" / "CLAUDE.md").write_text(text, encoding="utf-8", newline="\n")
+    git("-C", work, "commit", "-q", "-am", "edit on GitHub")
+    git("-C", work, "push", "-q", "origin", "HEAD:refs/heads/sync/host-a")
+    return rev(world.origin, "sync/host-a")
+
+
+def test_a_restored_branch_is_picked_up_and_stays(world):
+    """The runbook's restore: push the printed tip back and reopen the PR.
+    Until the PR is reopened (GitHub still says closed at that tip) it is
+    neither picked up nor deleted; then the next sync picks it up as
+    pending again (applies it) and keeps it."""
+    a = world.machine("a")
+    tip = push_a_theme(world, a, "sync")
+    out = set_back(world, a, tip)
+    assert f"push origin {tip}:refs/heads/sync/host-a" in out
+
+    git("-C", a.repo, "push", "-q", "origin", f"{tip}:refs/heads/sync/host-a")
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert "deleted" not in out
+    assert "reopen" in out
+    assert rev(world.origin, "sync/host-a") == tip
+    assert json.loads((a.claude / "settings.json").read_text(encoding="utf-8"))["theme"] == "dark"
+
+    url = "https://github.example/test/repo/pull/1\n"
+    (world.gh_state / "open-sync_host-a").write_text(url, encoding="utf-8")  # reopened
+    for _ in range(2):
+        rc, out = world.cli(a, "sync")
+        assert rc == 0, out
+        assert "deleted" not in out
+        assert rev(world.origin, "sync/host-a") == tip
+    assert json.loads((a.claude / "settings.json").read_text(encoding="utf-8"))["theme"] == "light"
+    assert pr_creates(world) == 1  # the reopened PR is used, no new one
+
+
+def test_a_pushed_merged_prs_kept_branch_survives_a_later_change_to_the_same_lines(world):
+    """`push` rebuilds onto the local default branch, which lacks the squash
+    merge: the merge on origin must still count, so nothing is deleted."""
+    a = world.machine("a")
+    tip = push_a_theme(world, a, "push")
+    merge_sync_pr(world.origin, "host-a", "squash", keep=True, gh_state=world.gh_state)
+    world.commit_on_origin({"dot-claude/settings.json": b'{"theme":"blue"}\n'}, "theme blue")
+    undo_theme(a)
+    for cmd in ("push", "sync"):
+        rc, out = world.cli(a, cmd)
+        assert "deleted" not in out
+        assert "set back" not in out
+        assert rev(world.origin, "sync/host-a") == tip
+
+
+def test_a_merged_prs_kept_branch_survives_a_later_change_to_the_same_lines(world):
+    """Squash-merged, branch kept on GitHub, then the default branch changes
+    the same setting: not a set-back, so nothing is deleted or advised."""
+    a = world.machine("a")
+    tip = push_a_theme(world, a, "sync")
+    merge_sync_pr(world.origin, "host-a", "squash", keep=True, gh_state=world.gh_state)
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    world.commit_on_origin({"dot-claude/settings.json": b'{"theme":"blue"}\n'}, "theme blue")
+
+    for _ in range(2):
+        rc, out = world.cli(a, "sync")
+        assert rc == 0, out
+        assert "deleted" not in out
+        assert "set back" not in out
+        assert rev(world.origin, "sync/host-a") == tip
+    assert '"blue"' in (a.claude / "settings.json").read_text(encoding="utf-8")
+
+
+def test_a_closed_unmerged_prs_branch_is_kept_on_a_fresh_clone(world):
+    """install.sh --repair or a new clone: origin's branch belongs to a PR
+    closed without merging, and may hold edits made on GitHub. Keep it."""
+    a = world.machine("a")
+    push_a_theme(world, a, "sync")
+    edited = edit_on_github(world, "# edited on GitHub\n")
+    (world.gh_state / "open-sync_host-a").unlink()
+    (world.gh_state / "merged-sync_host-a").write_text(edited + "\n", encoding="utf-8")
+    undo_theme(a)
+    shutil.move(a.repo, world.tmp / "old_repo_a")
+    git("clone", "-q", "-c", "core.autocrlf=false", world.origin, a.repo)
+    (a.claude / ".claude-sync-applied-commit").unlink()
+
+    for _ in range(2):
+        rc, out = world.cli(a, "sync")
+        assert rc == 0, out
+        assert "deleted" not in out
+        assert rev(world.origin, "sync/host-a") == edited
+
+
+def test_a_branch_edited_on_github_is_kept(world):
+    a = world.machine("a")
+    push_a_theme(world, a, "sync")
+    edited = edit_on_github(world, "# edited on GitHub\n")
+    undo_theme(a)
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert "deleted" not in out
+    assert rev(world.origin, "sync/host-a") == edited
+
+
+def test_a_failed_deletion_fails_the_run_and_the_next_sync_retries(world):
+    if os.name == "nt":
+        pytest.skip("needs a POSIX shell hook")
+    a = world.machine("a")
+    tip = push_a_theme(world, a, "sync")
+    hook = world.origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'denied by test' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    undo_theme(a)
+    rc, out = world.cli(a, "sync")
+    assert rc == 1, out
+    assert f"deleting origin's sync/host-a (tip {tip}) failed" in out
+    assert "Do not merge it" in out
+    assert rev(world.origin, "sync/host-a") == tip
+
+    hook.unlink()
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert not origin_has(world, "sync/host-a")
+    assert "deleted" in out
+
+
+@pytest.mark.parametrize("when", ["before-the-fetch", "after-the-fetch"])
+def test_a_branch_already_gone_on_origin_is_fine(world, monkeypatch, when):
+    from claude_sync import gitflow
+
+    a = world.machine("a")
+    push_a_theme(world, a, "sync")
+    drop = ["git", "-C", str(world.origin), "update-ref", "-d", "refs/heads/sync/host-a"]
+    if when == "before-the-fetch":
+        subprocess.run(drop, check=True)
+    else:
+        real = gitflow.begin_sync
+
+        def begin_then_drop(ctx, stack):
+            real(ctx, stack)
+            subprocess.run(drop, check=True)
+
+        monkeypatch.setattr(gitflow, "begin_sync", begin_then_drop)
+    undo_theme(a)
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert not origin_has(world, "sync/host-a")
+    refute(["git", "-C", a.repo, "show-ref", "-q", "--verify", "refs/remotes/origin/sync/host-a"])
+    monkeypatch.undo()
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert "deleted" not in out
+
+
+def test_previews_predict_the_deletion_and_change_nothing(world):
+    """sync --dry-run and status say the real sync would delete origin's
+    branch and close the PR, through the same decision as the real run."""
+    a = world.machine("a")
+    tip = push_a_theme(world, a, "sync")
+    undo_theme(a)
+    live = (a.claude / "settings.json").read_bytes()
+    before = (origin_refs(world), git("-C", a.repo, "for-each-ref").stdout,
+              git("-C", a.repo, "config", "--local", "--list").stdout)  # fmt: skip
+
+    rc, out = world.cli(a, "sync", "--dry-run")
+    assert rc == 0, out
+    assert f"A real sync would delete origin's sync/host-a (tip {tip}), which closes its PR" in out
+    assert "would push nothing." not in out
+    rc, out = world.cli(a, "status")
+    assert rc == 0, out
+    assert f"the next sync deletes origin's sync/host-a (tip {tip[:12]}), which closes its PR" in out
+
+    after = (origin_refs(world), git("-C", a.repo, "for-each-ref").stdout,
+             git("-C", a.repo, "config", "--local", "--list").stdout)  # fmt: skip
+    assert after == before
+    assert (a.claude / "settings.json").read_bytes() == live
+
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert not origin_has(world, "sync/host-a")
+    rc, out = world.cli(a, "sync", "--dry-run")
+    assert rc == 0, out
+    assert "would delete" not in out
+
+
+def test_a_run_that_stops_before_the_push_still_withdraws_next_time(world, monkeypatch):
+    """The set-back run drops the local branch, then fails before do_push
+    (an apply error, a hook timeout). The next run must still delete."""
+    from claude_sync import gitflow
+    from claude_sync.util import Fail as SyncFail
+
+    a = world.machine("a")
+    tip = push_a_theme(world, a, "sync")
+
+    def broken_apply(ctx):
+        raise SyncFail("apply broke (test)")
+
+    monkeypatch.setattr(gitflow, "do_apply", broken_apply)
+    undo_theme(a)
+    rc, out = world.cli(a, "sync")
+    assert rc == 1, out
+    assert rev(world.origin, "sync/host-a") == tip
+    monkeypatch.undo()
+
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert not origin_has(world, "sync/host-a"), out
+    assert tip in out

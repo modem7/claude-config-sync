@@ -149,7 +149,7 @@ All four run the real sync or apply code against a private temporary copy of the
 - A dry run lists repo paths it would `capture` (or `drop`) and live paths it would `add`, `change` or `delete`, with MCP servers by name. A file the secret scan would hold back is reported and the exit code is 1, as are local failures the real run would hit, such as a conflict (fetch, `gh` and push failures cannot show).
 - `diff` shows what applying the clone as it is would change, without bringing in `origin` or capturing. `settings.json`, memory and MCP show names only; `--show-content` prints their values. Redaction only catches known secret shapes, so read the output before you share it.
 - Off the default branch `sync --dry-run` prints "sync SKIPPED" like `sync`; `pull --dry-run` previews applying the checkout as it is (a real pull would fetch and rebase first if the branch has an upstream).
-- Not previewed: plugin installs (`PLUGINS=full`), the push, the PR and its flagged-file list.
+- Not previewed: plugin installs (`PLUGINS=full`), the push, the PR and its flagged-file list. A deletion of `sync/<hostname>` on origin (a change set back) is predicted, not done.
 - Run them when no sync is running. They take no lock, so one running beside a sync can show a wrong plan; run it again.
 - A message may name a place inside your config, such as a memory backup folder, that only a real run creates.
 - "could not remove the preview copy at …": delete the folder it names, which holds copies of your config.
@@ -164,6 +164,8 @@ Two warnings can appear. Neither stops the sync:
 
 - `could not update the file list in the description of <url> ('gh pr view' failed)` (or `'gh pr edit' failed`): the description is stale. Read the sync output instead. Fix the `gh` error printed above it; the next sync tries again.
 - `could not list the new or changed executables and binaries on sync/<hostname>`: nothing was listed and the description was left as it was, so review the PR's file list yourself. The reason is in brackets, with any git error below.
+
+If you undo a pending change on the machine itself (set the value back), the next command that pushes (`sync`, `push`, `bootstrap`, `override`, `profile`, `tier`, `machine`, or `doctor remediate`'s sync) finds nothing left to share and deletes this machine's `sync/<hostname>` on GitHub, which closes the PR. `sync --dry-run` and `status` say so beforehand. It prints the old tip. To share the change after all, push it back with `git -C ~/claude-config push origin <tip>:refs/heads/sync/<hostname>`, reopen the PR on GitHub, and run `sync`: it picks the branch up as pending again and applies it to this machine. Until the PR is reopened, `sync` leaves the pushed-back branch alone and says so. Without `gh` it picks it up anyway. Run that `sync` before you edit the live config again, or it refuses to capture. It only deletes the commit this machine last pushed and only after a run set the change back (a later run retries if that one failed or stopped before the push): a branch edited on GitHub or already merged, or one a new clone (or `install.sh --repair`) finds with its PR closed, is left alone. If the deletion fails, the run exits 1, the PR stays open (do not merge it), and the next run tries again.
 
 To drop a machine's pending changes instead: close the PR, delete the branch on GitHub, then on that machine:
 

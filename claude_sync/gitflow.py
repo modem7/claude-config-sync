@@ -4,7 +4,9 @@ Nothing is ever committed or pushed to the default branch. Each machine
 has one branch, sync/<hostname>, holding exactly one commit on top of the
 default branch: everything this machine has captured that is not merged
 yet. Each sync rebuilds that commit, force-pushes the branch (with a
-lease) and makes sure a PR is open for it. Merging the PR shares it.
+lease) and makes sure a PR is open for it. Merging the PR shares it. When
+nothing is left pending without a merge (a change set back), the local
+branch is deleted here and origin's by pr.do_push, closing the PR.
 
 The clone stays on the default branch, but its index and working tree
 hold the effective state: the sync branch's tree when one exists, else
@@ -777,13 +779,40 @@ def _rebuild_body(ctx: SyncCtx, target: str, tip: str) -> str:
     return "\n".join(sorted(lines))
 
 
+def _note_withdrawal(ctx: SyncCtx, target: str) -> None:
+    """Called just before the local sync branch goes because `target` has
+    everything pending. When origin's sync branch still holds the tip this
+    machine last pushed and `target` lacks its changes, this run set that
+    change back: WITHDRAWING records the tip, so pr.do_push deletes origin's
+    copy, in this run or (if it stops first) a later one. A merged PR's tip
+    is never recorded: it is contained in `target`, or (push rebuilds onto
+    the local default branch) in one of the newest 100 first-parent commits
+    origin's default branch has over `target`, even if a later commit
+    changed the same lines."""
+    sb = sync_branch(ctx.hostname)
+    remote = _git(ctx, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{sb}")
+    tip = remote.stdout.strip() if remote.returncode == 0 else ""
+    if not tip or tip != _config_get(ctx, "claude-sync.lastPushed"):
+        return
+    if _git(ctx, "merge-base", target, tip).returncode != 0 or changes_contained(ctx, target, tip):
+        return
+    if ctx.default:
+        newer = _git(
+            ctx, "rev-list", "--first-parent", "--max-count=100",
+            f"{target}..refs/remotes/origin/{ctx.default}",
+        )  # fmt: skip
+        if any(changes_contained(ctx, c, tip) for c in newer.stdout.split()):
+            return
+    _config_set(ctx, WITHDRAWING, tip)
+
+
 def rebuild_sync_branch(ctx: SyncCtx, target: str) -> None:
     """Rebuilds the sync branch as one commit on top of `target`. Two steps,
     so a pending change that was already merged (even squash-merged) drops
     out cleanly before this run's new commits go on top: first the pending
     state at the start of the run (ctx.sync_start), then everything
-    committed since. Deletes the branch when nothing is left that `target`
-    doesn't already have."""
+    committed since. Deletes the local branch when nothing is left that
+    `target` doesn't already have; pr.do_push then deals with origin's."""
     sb = sync_branch(ctx.hostname)
     if not has_sync_branch(ctx):
         return
@@ -809,6 +838,7 @@ def rebuild_sync_branch(ctx: SyncCtx, target: str) -> None:
 
     if tree2 == tree_of(ctx, target):
         # Everything pending is merged: back to plain default branch.
+        _note_withdrawal(ctx, target)
         delete_sync_branch(ctx)
     elif (
         tree2 == tree_of(ctx, tip)
@@ -879,6 +909,14 @@ def _config_set(ctx: SyncCtx, key: str, value: str) -> None:
     _out(ctx, "config", key, value)
 
 
+# The set-back tip origin's sync branch still holds, recorded by
+# _note_withdrawal and kept until pr.withdraw_remote_branch has deleted it
+# (so a run that stops first is retried), and the tip it deleted (so a
+# branch pushed back at that tip is picked up again, not re-deleted).
+WITHDRAWING = "claude-sync.withdrawing"
+WITHDRAWN = "claude-sync.withdrawn"
+
+
 def adopt_remote_sync_branch(ctx: SyncCtx) -> None:
     """A fresh clone has no local sync branch, but origin may still hold
     this machine's open one. Pick it up so its pending changes are neither
@@ -887,7 +925,10 @@ def adopt_remote_sync_branch(ctx: SyncCtx) -> None:
 
     Not when it is the tip this machine last pushed: the local branch was
     then deleted because the PR was merged (or dropped by hand), and GitHub
-    just kept the branch. Uses ctx.pr_state(branch, tip)."""
+    just kept the branch. Except when it is the tip pr.do_push withdrew
+    and it was pushed back: picked up once GitHub says its PR is open again
+    (reopened), so a stray re-push of that tip is not. Uses
+    ctx.pr_state(branch, tip)."""
     sb, repo = sync_branch(ctx.hostname), ctx.repo
     if has_sync_branch(ctx):
         return
@@ -895,7 +936,8 @@ def adopt_remote_sync_branch(ctx: SyncCtx) -> None:
     if result.returncode != 0:
         return
     remote = result.stdout.strip()
-    if remote == _config_get(ctx, "claude-sync.lastPushed"):
+    restored = remote == _config_get(ctx, WITHDRAWN)
+    if not restored and remote == _config_get(ctx, "claude-sync.lastPushed"):
         return
     if changes_contained(ctx, f"refs/remotes/origin/{ctx.default}", remote):
         return
@@ -903,6 +945,13 @@ def adopt_remote_sync_branch(ctx: SyncCtx) -> None:
     # very tip was merged or closed. A branch pushed without a PR still
     # holds pending changes, so it is picked up.
     state = ctx.pr_state(sb, remote)
+    if state == "done" and restored:
+        print(
+            f"claude-sync: origin's {sb} is back at the tip this machine withdrew, but its PR is"
+            " still closed, so it was not picked up. To share it, reopen the PR on GitHub and sync.",
+            file=sys.stderr,
+        )
+        return
     if state == "done":
         _config_set(ctx, "claude-sync.lastPushed", remote)
         print(
@@ -948,8 +997,10 @@ def adopt_remote_sync_branch(ctx: SyncCtx) -> None:
             ctx, "commit-tree", merged, "-p", remote, "-m", f"sync: {ctx.hostname} clone edits"
         )
         set_sync_branch(ctx, new, remote)
+    if restored:
+        _git(ctx, "config", "--unset", WITHDRAWN)
     materialise(ctx)
-    print(f"claude-sync: picked up this machine's open {sb} from origin.")
+    print(f"claude-sync: picked up this machine's {'restored' if restored else 'open'} {sb} from origin.")
     if held:
         raise _refusal(ctx, held)
 

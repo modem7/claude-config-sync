@@ -33,6 +33,7 @@ The bash is the baseline: anything not listed here behaves the same.
 
 ### claude-sync
 
+- When a run drops this machine's pending sync branch while origin still holds the tip this machine last pushed and the default branch lacks its changes (a change was set back), `do_push` deletes `sync/<hostname>` on origin, which closes its PR (`pr.withdraw_tip`). The bash left both, so merging that PR shared the withdrawn change. A branch pushed back at the deleted tip is picked up again once its PR is reopened.
 - Messages the bash printed bare get the `claude-sync: ` prefix, for example `No git repo at …`, `Not a valid profile name: …`, `No profile called …`, `Aborted: nothing was copied.`, the project path check and the capture refusals. The wording is otherwise the same; some now have a hint line.
 - Any `.git` counts as a clone, so a `git worktree` works. The bash wanted a `.git` folder.
 - `override add` and `override remove` check the path before they capture or commit anything, so a bad path changes nothing. The bash failed after its capture commit.

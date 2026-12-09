@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from claude_sync import gitflow, machineconf, profile, secretscan, skilllinks, syncfiles
+from claude_sync import gitflow, machineconf, pr, profile, secretscan, skilllinks, syncfiles
 from claude_sync.gitflow import SyncCtx
 from claude_sync.lock import lock_wait_from_env
 from claude_sync.util import Fail, UsageError, is_remote, redact, run
@@ -195,6 +195,7 @@ class Plan:
     pending: list[tuple[str, str]] = field(default_factory=list)
     sync_tree: str | None = None
     sync_pushed: bool = False  # the sync branch tip equals origin's copy (do_push pushes nothing)
+    withdraw: str = ""  # origin's sync branch tip do_push would delete (pr.withdraw_tip)
     default: str = ""
     added: list[str] = field(default_factory=list)
     changed: list[str] = field(default_factory=list)
@@ -981,6 +982,11 @@ def plan(cmd: str, repo: Path, env: Mapping[str, str]) -> Plan:
             p.stdout = s.map(out.getvalue())
             p.stderr = s.map(err.getvalue())
         p.default = ctx.default
+        if integrate and cmd == "sync" and p.failure is None:
+            try:
+                p.withdraw = pr.withdraw_tip(ctx)
+            except Fail:
+                pass  # a real run would fail there too; the preview shows no deletion
         if gitflow.has_sync_branch(ctx):
             p.sync_tree = gitflow.tree_of(ctx, f"refs/heads/{gitflow.sync_branch(ctx.hostname)}")
             # As pr.do_push decides: a missing origin copy counts as different.
@@ -1084,6 +1090,11 @@ def format_plan(p: Plan) -> list[str]:
             lines.append(f"A real sync would push nothing new ({sb} is as last pushed); it checks the PR only if none is recorded for this tip.")
         elif p.sync_tree is not None:
             lines.append(f"A real sync would then push {sb} and open or update its PR.")
+        elif p.withdraw:
+            lines.append(
+                f"A real sync would delete origin's {sb} (tip {p.withdraw}), which closes its PR:"
+                " nothing is pending any more."
+            )
         else:
             lines.append("A real sync would push nothing.")
     lines += [n for n in p.notes if n.startswith("PLUGINS=")]
@@ -1297,6 +1308,11 @@ def status(repo: Path, env: Mapping[str, str]) -> int:
             f"  preview of '{shown}': {what}{added} to add, {changed} to change, {deleted} to delete"
             f" in the live config ('{listed} --dry-run' lists them)"
         )
+        if p.withdraw:
+            print(
+                f"  next:     the next sync deletes origin's {gitflow.sync_branch(p.host)} (tip {p.withdraw[:12]}),"
+                " which closes its PR (nothing is pending any more)"
+            )
         for note in p.notes:
             print(clean_line(f"  {note}"))
     except Exception as err:  # noqa: BLE001 - status always exits 0

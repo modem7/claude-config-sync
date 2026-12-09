@@ -76,6 +76,7 @@ Plain hook stdout reaches only Claude, so the hook prints a JSON object: `system
 
 - Each machine has one branch, `sync/<hostname>`, holding everything captured that is not merged yet, as a single commit on top of the default branch.
 - Every `sync` rebuilds that commit and force-pushes **only that branch** (with a lease). Nothing auto-merges.
+- If you set a pending change back before its PR is merged, so nothing is left to share, the next command that pushes (`sync`, `push`, `bootstrap`, `override`, `profile`, `tier`, `machine`, `doctor remediate`) deletes that branch on GitHub, which closes the PR, and prints the old tip and how to push it back. A branch edited on GitHub or already merged, or one a new clone finds with its PR closed, is left alone. `sync --dry-run` and `status` say when the next sync would delete it.
 - While a branch is pending, `sync` lists the files it adds or changes that can run or are binary (`.sh`, `.ps1`, `.cmd`, `.bat`, `.py`, a `#!` first line, a NUL byte in the first 8 KiB, or newly executable). The same list goes in the PR description, so check it before you merge. It only flags and never blocks. The description shows at most 50 files; the sync output shows them all.
 - While a PR is pending the clone stays on the default branch, but its working tree shows this machine's pending state, so `git status` lists pending changes. That is expected.
 - Do not `git stash`, `git reset --hard` or `git commit` in the clone while a PR is pending, or the next sync may push a PR that drops files.
@@ -430,7 +431,7 @@ Everything goes through one entry point. On Linux and macOS it is `claude-sync.s
 | `tier` / `tier basic` / `tier full [PROJECT_PATH]` | Show or change what this machine syncs (see [Sync tiers](#sync-tiers)). |
 | `machine NAME show` / `tier` / `profile use` / `plugin enable\|disable\|inherit` / `plugins full\|off` / `override set\|unset` | Show or change **another** machine's config (a cloud session, or a machine that is off) from this one, through your sync PR. See [Give the cloud machine its own config](#give-the-cloud-machine-its-own-config). |
 | `sync --dry-run` / `pull --dry-run` | List which live files the run would add, change or delete, and for `sync` what it would capture. It runs the real steps on a throwaway copy, so nothing is changed: no fetch, lock, push or PR. It uses the `origin/*` refs from your last fetch, says how old they are, and cannot know the PR's state. In a cloud session it previews `remote`. |
-| `status` | Tier, profile, branch and PR state from local records, plus the counts a dry run finds. Always exits 0. |
+| `status` | Tier, profile, branch and PR state from local records, plus the counts a dry run finds and whether the next sync would delete origin's branch. Always exits 0. |
 | `diff [--exit-code] [--show-content]` | Unified diff of the live config against what applying the clone would leave. `settings.json`, memory and MCP servers show names only unless `--show-content`, and known secret shapes are redacted (not every secret). `--exit-code` exits 1 on a difference (and on an error). |
 | `status --line [--json]` | One line when this machine needs attention, nothing when it is healthy. Local only and fast. `--json` prints it as one hook JSON object instead; the `SessionStart` hook runs that (see [How a change travels](#how-a-change-travels)). |
 
