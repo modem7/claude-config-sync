@@ -224,7 +224,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubus
 ```
 
 > [!WARNING]
-> `get.ps1` has been run only under PowerShell 7 on Linux with stand-in programs. It has **not** been tried on Windows, on Windows PowerShell 5.1, with real `winget`, or from a real `cmd.exe`. Try `-DryRun` first, and use Option B if anything looks wrong.
+> `get.ps1` is **assumed to work on Windows, not verified**. It has been run only under PowerShell 7 on Linux (with stand-in programs, or only far enough to reject a bad repo name). It has **not** been tried on Windows, on Windows PowerShell 5.1, with real `winget`, or from a real `cmd.exe`. The Command Prompt form above may report exit code 0 when the script fails (seen under PowerShell 7 on Linux), so read the output. Try `-DryRun` first, and use Option B if anything looks wrong.
+
+> [!NOTE]
+> **What has been run of `get.sh`** (9 December 2026, throwaway containers, normal user with `sudo`):
+>
+> - Ubuntu 24.04 and Fedora 45: it installed the missing tools and stopped at the GitHub login.
+> - The same two, with a stand-in `gh` and a local stand-in for the GitHub repo: `--tier basic`, `--tier full`, `--skip-python-deps` and `--project-path` reached the installer. Two known problems:
+>   - On the `full` tier the pip packages failed with "Permission denied", yet the run exited 0 and `doctor` reported healthy.
+>   - With no git `user.name` and `user.email` set, the installer fails. Set both first.
+> - Debian 12 and Ubuntu 22.04: with the distro `python3` present it stops and changes nothing. Without `python3` it installs packages first, then stops.
+>
+> **Not verified:** a real `gh auth login`, a clone of a real private repo, the npm and `ccusage` step, the `--profile` and `--dir` flags in a container, and a sync between two real machines. macOS has not been tried.
 
 Piping a script from the internet into a shell runs it before you have read it. If you would rather read it first, download it, look at it, then run it:
 
@@ -266,7 +277,7 @@ Use this if you would rather run each step yourself, or Option A does not work o
 
 This tool syncs *your* personal config, so it needs *your* repo. Do not point it at this one.
 
-This repo is a **template**, so your copy starts with a clean history and stays private.
+This repo is a **template**, so your copy starts with a clean history and is meant to stay private.
 
 - **In the browser:** click **Use this template**, then **Create a new repository**, and choose **Private**.
 - **From the command line** (needs `gh`, see [Prerequisites](#prerequisites)):
@@ -274,6 +285,8 @@ This repo is a **template**, so your copy starts with a clean history and stays 
   ```bash
   gh repo create YOUR_REPO --private --template modem7/claude-config-sync
   ```
+
+Check that your copy is private. The browser route has not been tried, and a copy has not been re-tested since the fix described under [Quick start](#quick-start).
 
 Do not **fork** it: GitHub keeps a fork of a public repo public, and this tool syncs your personal config.
 
