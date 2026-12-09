@@ -194,6 +194,7 @@ class Plan:
     held_back: list[str] = field(default_factory=list)
     pending: list[tuple[str, str]] = field(default_factory=list)
     sync_tree: str | None = None
+    sync_pushed: bool = False  # the sync branch tip equals origin's copy (do_push pushes nothing)
     default: str = ""
     added: list[str] = field(default_factory=list)
     changed: list[str] = field(default_factory=list)
@@ -333,7 +334,8 @@ class _Session:
     # the real clone, read only
 
     def _real_git(self, *args: str):
-        return gitflow._git(self.real_repo, *args)
+        # An index read would run the clone's fsmonitor hook (or start its daemon).
+        return gitflow._git(self.real_repo, "-c", "core.fsmonitor=false", *args)
 
     def _real_out(self, *args: str) -> str:
         result = self._real_git(*args)
@@ -981,6 +983,11 @@ def plan(cmd: str, repo: Path, env: Mapping[str, str]) -> Plan:
         p.default = ctx.default
         if gitflow.has_sync_branch(ctx):
             p.sync_tree = gitflow.tree_of(ctx, f"refs/heads/{gitflow.sync_branch(ctx.hostname)}")
+            # As pr.do_push decides: a missing origin copy counts as different.
+            sb = gitflow.sync_branch(ctx.hostname)
+            remote = gitflow._git(ctx, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{sb}")
+            remote_tip = remote.stdout.strip() if remote.returncode == 0 else ""
+            p.sync_pushed = gitflow._out(ctx, "rev-parse", f"refs/heads/{sb}") == remote_tip
             if ctx.default:
                 p.pending = _name_status(
                     ctx, f"refs/remotes/origin/{ctx.default}", f"refs/heads/{gitflow.sync_branch(ctx.hostname)}"
@@ -1073,7 +1080,9 @@ def format_plan(p: Plan) -> list[str]:
         if not (p.added or p.changed or p.deleted or p.mcp):
             lines.append("  (no live file would change)")
     if p.failure is None and p.command == "sync":
-        if p.sync_tree is not None:
+        if p.sync_tree is not None and p.sync_pushed:
+            lines.append(f"A real sync would push nothing new ({sb} is as last pushed); it checks the PR only if none is recorded for this tip.")
+        elif p.sync_tree is not None:
             lines.append(f"A real sync would then push {sb} and open or update its PR.")
         else:
             lines.append("A real sync would push nothing.")

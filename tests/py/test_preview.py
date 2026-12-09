@@ -273,6 +273,23 @@ def test_a_cloud_preview_changes_nothing_and_previews_the_remote_apply(world, mo
         assert "+# shared by the remote test" in out
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the hook is a POSIX shell script")
+@pytest.mark.parametrize("argv", [["sync", "--dry-run"], ["pull", "--dry-run"], ["diff"], ["status"]])
+def test_a_preview_never_runs_the_clones_fsmonitor_hook(world, tmp_path_factory, argv):
+    a = world.machine("a")
+    (a.claude / "CLAUDE.md").write_bytes(b"# a live edit\n")
+    outside = tmp_path_factory.mktemp("fsmonitor")
+    marker = outside / "ran"
+    hook = outside / "hook.sh"
+    hook.write_text(f'#!/bin/sh\necho "$@" >> "{marker}"\nexit 1\n', encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    git("-C", a.repo, "config", "core.fsmonitor", str(hook))
+    marker.unlink(missing_ok=True)
+    rc, out = world.cli(a, *argv)
+    assert rc == 0, out
+    assert not marker.exists(), f"{' '.join(argv)} ran the clone's fsmonitor hook"
+
+
 def test_a_conflict_fails_the_preview_with_real_paths_and_changes_nothing(world, monkeypatch, tmp_path):
     a = world.machine("a")
     (a.claude / "CLAUDE.md").write_bytes(b"# mine\n")
@@ -735,6 +752,34 @@ def test_an_existing_sync_branch_is_previewed_like_the_real_sync(world):
     added, changed, deleted = classify(before, synced_live(a))
     assert (set(plan.added), set(plan.changed), set(plan.deleted)) == (added, changed, deleted)
     assert plan.sync_tree == sync_tree(a.repo)
+
+
+PUSH_LINE = f"A real sync would then push {SB} and open or update its PR."
+CHECK_LINE = f"A real sync would push nothing new ({SB} is as last pushed); it checks the PR only if none is recorded for this tip."
+
+
+def test_a_sync_branch_already_pushed_is_previewed_as_nothing_new_to_push(world):
+    a = world.machine("a")
+    (a.claude / "CLAUDE.md").write_bytes(b"# a live edit\n")
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert rev(a.repo, f"refs/heads/{SB}") == rev(a.repo, f"refs/remotes/origin/{SB}")
+    rc, out = world.cli(a, "sync", "--dry-run")
+    assert rc == 0, out
+    assert CHECK_LINE in out and PUSH_LINE not in out, out
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert f"pushed {SB}." not in out
+
+
+def test_a_sync_branch_ahead_of_origin_is_previewed_as_a_push(world):
+    a = busy_machine(world)
+    rc, out = world.cli(a, "sync", "--dry-run")
+    assert rc == 0, out
+    assert PUSH_LINE in out and CHECK_LINE not in out, out
+    rc, out = world.cli(a, "sync")
+    assert rc == 0, out
+    assert f"pushed {SB}." in out
 
 
 def test_mcp_changes_are_listed_by_name(world):
