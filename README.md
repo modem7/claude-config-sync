@@ -45,7 +45,7 @@ This tool fixes that. A **private GitHub repo** holds the one true copy. A small
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/sync-flow-dark.svg">
-  <img src="docs/images/sync-flow.svg" width="880" alt="Each machine's sync captures its live config, integrates the default branch, applies the result and pushes its own sync branch with a pull request. You merge the pull request, and other machines pick it up on their next sync.">
+  <img src="docs/images/sync-flow.svg" width="880" alt="Swimlane read left to right. Machine A and Machine B each run the same cycle independently: you edit your config and sync captures it onto that machine's own sync branch, with a pull request in the private GitHub repo. You review and merge it into the default branch; nothing merges on its own. Each machine's next sync or pull applies it and drops its own merged branch.">
 </picture>
 
 1. You edit your config on **Machine A**.
