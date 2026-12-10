@@ -127,6 +127,11 @@
             "type": "command",
             "command": "[ -x \"$HOME/claude-config/claude-sync.sh\" ] && timeout 5 \"$HOME/claude-config/claude-sync.sh\" status --line --json 2>/dev/null; true",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"$HOME/.claude/hooks/disk-space-warn.sh\"",
+            "timeout": 5
           }
         ]
       }

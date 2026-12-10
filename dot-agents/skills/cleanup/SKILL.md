@@ -7,6 +7,8 @@ description: Use when a Linux machine is low on disk space, or the user asks to 
 
 Free disk space and tidy a Linux machine. Nothing is removed until the user has approved it. Needs Python 3.12 or later. Windows and macOS are not covered.
 
+On Linux, the `disk-space-warn.sh` session-start hook points here when a disk is 80% full or more. That warning is not approval to remove anything.
+
 ```bash
 python3 ~/.agents/skills/cleanup/cleanup_linux.py scan
 ```

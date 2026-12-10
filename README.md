@@ -64,6 +64,8 @@ A third `SessionStart` hook runs `claude-sync.sh status --line --json`. It shows
 
 It reads only local state (no fetch, no `gh`, no lock) and takes well under a second. The session's hooks run side by side, so the line describes the state before that session's own sync.
 
+On Linux, a fourth `SessionStart` hook (`dot-claude/hooks/disk-space-warn.sh`) shows one line when a local disk is 80% full or more, pointing to the `cleanup` skill. Below that it shows nothing, and it deletes nothing. Set `CC_DISK_WARN_PCT` (1 to 100) to change the threshold.
+
 <details>
 <summary><b>How the status line reaches you and Claude</b></summary>
 
