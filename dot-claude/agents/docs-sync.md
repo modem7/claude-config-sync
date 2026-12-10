@@ -1,6 +1,6 @@
 ---
 name: docs-sync
-description: Use after any change to a repo, and before opening its PR, to check its docs are still in step. Works on any repo: maps the docs, traces each change to every place it is written down, and reports gaps, contradictions and dangling references. Reports only.
+description: Use after a change to a repo that affects behaviour, commands, names or docs, and before opening its PR, to check its docs are still in step. Works on any repo: maps the docs, traces each change to every place it is written down, and reports gaps, contradictions and dangling references. Reports only.
 model: sonnet
 tools: Read, Grep, Glob, Bash, WebFetch
 effort: medium

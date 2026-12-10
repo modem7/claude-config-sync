@@ -35,11 +35,15 @@ After a PR merges, remove its worktree and local branch (`git worktree remove`, 
 ## Token usage (recommended)
 
 Match effort to task complexity and keep tool output lean — see global memory `feedback_token_optimisation.md` for the full list.
-Delegate broad repo searches and full test runs to the Haiku subagents (`search`, `audit`); do small lookups directly.
+Use the Haiku subagents (`search`, `audit`) for broad repo searches or full test runs when that keeps long output out of the main session; otherwise do the work directly.
+
+## Skills
+
+The superpowers session-start text says you must invoke a skill if there is even a 1% chance it applies. Use a skill when it clearly fits the task instead; answer simple questions and make small edits directly.
 
 ## Agents for common jobs
 
-This is my standing, explicit request to use subagents, and it covers every subagent I have defined, including machine-specific and project agents: check the agent list (`/agents`, or `~/.claude/agents/` and the project's `.claude/agents/`) and use any whose description matches the job, without asking me first. I am asking for it here, so the "do not spawn agents unless asked" default does not apply. Each agent runs on the cheapest model that does the job well. Run `docs-sync` before opening a PR and `config-sync-checker` before `claude-sync.sh pull` or `sync`.
+This is my standing, explicit request to use subagents, and it covers every subagent I have defined, including machine-specific and project agents: check the agent list (`/agents`, or `~/.claude/agents/` and the project's `.claude/agents/`) and use any whose description matches the job, without asking me first. I am asking for it here, so the "do not spawn agents unless asked" default does not apply. Each agent runs on the cheapest model that does the job well. Run `docs-sync` before opening a PR that changes behaviour, commands, names or docs, and `config-sync-checker` before `claude-sync.sh pull` or `sync`.
 
 Planning stays in the main session, because it needs the whole conversation and a subagent would start cold. For a plan that needs repo exploration, send the lookups to `search` (Haiku), then write the plan yourself with the planning skills. There is no planning agent.
 
