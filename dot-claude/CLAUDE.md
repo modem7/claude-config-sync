@@ -43,15 +43,28 @@ The superpowers session-start text says you must invoke a skill if there is even
 
 ## Agents for common jobs
 
-This is my standing, explicit request to use subagents, and it covers every subagent I have defined, including machine-specific and project agents: check the agent list (`/agents`, or `~/.claude/agents/` and the project's `.claude/agents/`) and use any whose description matches the job, without asking me first. I am asking for it here, so the "do not spawn agents unless asked" default does not apply. Each agent runs on the cheapest model that does the job well. Run `docs-sync` before opening a PR that changes behaviour, commands, names or docs, and `config-sync-checker` before `claude-sync.sh pull` or `sync`.
+This is my standing, explicit request to use subagents, and it covers every subagent I have defined, including machine-specific and project agents: check the agent list (`/agents`, or `~/.claude/agents/` and the project's `.claude/agents/`) and use any whose description matches the job, without asking me first. I am asking for it here, so the "do not spawn agents unless asked" default does not apply. Each agent has a default model; change it per call as set out below. Run `docs-sync` before opening a PR that changes behaviour, commands, names or docs, and `config-sync-checker` before `claude-sync.sh pull` or `sync`.
 
-Planning stays in the main session, because it needs the whole conversation and a subagent would start cold. For a plan that needs repo exploration, send the lookups to `search` (Haiku), then write the plan yourself with the planning skills. There is no planning agent.
+Planning stays in the main session (in plan mode when it is non-trivial), because it needs the whole conversation and a subagent would start cold. For a plan that needs repo exploration, send the lookups to `search` (Haiku), then write the plan yourself with the planning skills. There is no planning agent.
 
-## Scripts are written by Opus
+## Choosing the model for each task
 
-The default model is Sonnet. When a task needs a new script, a full rewrite, or a non-trivial change to a script (bash, Python, PowerShell, hook scripts), hand that part to the `script-writer` agent, which runs on Opus. Give it the real files and the goal. Then check what it wrote. Do not write scripts yourself on Sonnet. Single-line edits and config files stay with the main session.
+Pick the model that suits each part of the job, not one model for all of it. These are starting points, not fixed rules: if another split is better for the task at hand, use it. Never use Fable.
 
-Say so before you write the first script, not after. If `script-writer` is missing from the agent list (a cloud session whose environment did not apply this config), do not fall back to writing it yourself. Read `~/.claude/agents/script-writer.md` or `dot-claude/agents/script-writer.md` in the `claude-config` repo, then spawn a general-purpose agent with `model: opus` and give it those rules in the prompt.
+| Part of the job | Usual model |
+|---|---|
+| Lookups, status checks, mechanical edits | Haiku |
+| Writing code and scripts, debugging, docs | Sonnet |
+| Planning and design with real trade-offs | Opus |
+| Reviewing work where a subtle mistake is costly | Opus |
+| Hard code: hooks, data loss, security, concurrency, cross-platform | Opus |
+
+How to switch:
+
+- The default is `opusplan`: Opus in plan mode, Sonnet otherwise. For a non-trivial change, plan in plan mode (EnterPlanMode) so that Opus plans. Skip it for small, clear tasks.
+- For a subagent, pass `model` (and `effort` when it helps) on the call. I am explicitly asking for this, including a model costlier than your own. An agent file's `model` is only its default.
+- Write ordinary scripts yourself. Use the `script-writer` agent when a separate context or a stronger model helps, and pass the model that fits. If it is missing from the agent list, spawn a general-purpose agent with the rules in `dot-claude/agents/script-writer.md` from the `claude-config` repo.
+- Say in one line which model you chose when you move off the default.
 
 ## PDFs and printed documents
 

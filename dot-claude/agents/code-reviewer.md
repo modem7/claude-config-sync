@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Use for a careful judgement review of a diff, branch or PR before merge: correctness bugs, edge cases, security, concurrency, API and compatibility breaks, missed call sites and weak tests. Runs on Opus. Review only: it reports and never edits. Use `audit` for a cheap pre-commit check and `shell-reviewer` for shell scripts.
+description: Use for a careful judgement review of a diff, branch or PR before merge: correctness bugs, edge cases, security, concurrency, API and compatibility breaks, missed call sites and weak tests. Runs on Opus by default. Review only: it reports and never edits. Use `audit` for a cheap pre-commit check and `shell-reviewer` for shell scripts.
 model: opus
 tools: Read, Grep, Glob, Bash
 effort: high

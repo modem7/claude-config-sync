@@ -1,7 +1,7 @@
 ---
 name: script-writer
-description: Writes and rewrites scripts (bash, Python, PowerShell, and similar) and hook scripts. Use it for any new script, a full rewrite, or a non-trivial change to a script, so the code is written by Opus. Not for one-line edits or config files.
-model: opus
+description: Writes and rewrites scripts (bash, Python, PowerShell, and similar) and hook scripts. Use it to hand off a new script, a full rewrite or a non-trivial change when a separate context or a stronger model helps. Pass the model that fits: Sonnet by default, Opus for hard or risky code. Not for one-line edits or config files.
+model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 

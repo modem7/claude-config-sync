@@ -44,5 +44,6 @@ jq -r '.session|sort_by(-.totalCost)|.[0:10][]|"\(.totalCost*100|round/100)\t\(.
 
 - Spend is driven by a few very long sessions. Compare top-3 share and cache-read tokens per session first; a lower cost per day with the same top-3 share means the habit has not changed.
 - The changes under test: default Sonnet with an Opus advisor, compaction window 300000, github and context7 MCP denied, trimmed plugins, split memory, context warnings at 120k, 180k and 225k tokens.
+- Since 10 Dec 2026 the default is `opusplan` (Opus in plan mode, Sonnet otherwise) and models are chosen per task. For the effect of the 18 Oct changes, compare only data from before 10 Dec; report later data separately.
 - A week of data is weak evidence. Say so, and do not claim a saving the numbers do not show.
 - ccusage figures are list-price estimates, not what the Pro plan charges.
