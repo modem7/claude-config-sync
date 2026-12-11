@@ -23,6 +23,9 @@ This module verifies no checksums itself, and runs nothing it downloads.
 Every command runs from an empty scratch folder, and pip in isolated mode
 (-I), so nothing in the caller's working folder is read or imported.
 
+Linux and macOS: if there is no `py` command, ~/.local/bin/py is linked to
+python3, because some plugin hooks call `py` (a Windows launcher).
+
 Windows: the Linux package managers and the python-is-python3 step are
 skipped with a message saying what to do by hand; pip runs without
 --break-system-packages (python.org installs are not externally managed),
@@ -143,6 +146,29 @@ def _ensure_python_alias(path: str | None) -> None:
         _warn("Failed to install python-is-python3 — continuing.")
 
 
+def _ensure_py_shim(path: str | None) -> None:
+    """Linux and macOS: the `py` launcher exists only on Windows, but some
+    plugin hooks (active-memory) call `py`, which fails with "py: not found".
+    Links ~/.local/bin/py to python3. Never replaces an existing file."""
+    if IS_WINDOWS or _which("py", path):
+        return
+    python3 = _which("python3", path)
+    if python3 is None:
+        return
+    target = Path.home() / ".local" / "bin" / "py"
+    if target.is_symlink() or target.exists():
+        return
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(python3)
+    except OSError as exc:
+        _warn(f"Could not link {target} to {python3}: {exc} — continuing.")
+        return
+    print(f"Linked {target} to {python3} (some plugin hooks call `py`).")
+    if str(target.parent) not in (path if path is not None else os.environ.get("PATH", "")).split(os.pathsep):
+        _warn(f"{target.parent} is not on PATH; add it so hooks can find `py`.")
+
+
 def _ensure_pip_packages(python: str) -> None:
     packages = " ".join(PIP_PACKAGES)
     if not python or not os.path.isfile(python):
@@ -171,4 +197,5 @@ def install_python_tools(path: str | None = None, python: str | None = None) -> 
     packages (mcp 1.x: mcp 2 removed the API its server uses). pip runs
     from `python`, by default the interpreter running this code."""
     _ensure_python_alias(path)
+    _ensure_py_shim(path)
     _ensure_pip_packages(sys.executable if python is None else python)

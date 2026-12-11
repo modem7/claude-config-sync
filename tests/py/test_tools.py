@@ -20,6 +20,16 @@ from claude_sync import tools
 posix_only = pytest.mark.skipif(os.name == "nt", reason="fake programs are /bin/sh scripts")
 
 
+@pytest.fixture(autouse=True)
+def fake_home(tmp_path, monkeypatch):
+    """Keeps the py shim step out of the real ~/.local/bin."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    return home
+
+
 @pytest.fixture
 def fakebin(tmp_path):
     d = tmp_path / "fakebin"
@@ -324,3 +334,32 @@ def test_tools_run_from_a_neutral_folder_and_pip_is_isolated(fakebin, calls, tmp
     assert ran_in.resolve() != work.resolve()
     assert (Path(f"{pwd_log}.ls")).read_text(encoding="utf-8") == ""
     assert not ran_in.exists()  # the scratch folder is cleaned up
+
+
+@posix_only
+def test_python_links_py_to_python3_when_py_is_missing(fakebin, calls, fake_home):
+    fake_cmd(fakebin, calls, "python")
+    py3 = fake_cmd(fakebin, calls, "python3")
+    tools.install_python_tools(path=str(fakebin), python=str(py3))
+    shim = fake_home / ".local" / "bin" / "py"
+    assert shim.is_symlink() and Path(os.readlink(shim)) == py3
+
+
+@posix_only
+def test_python_leaves_an_existing_py_alone(fakebin, calls, fake_home):
+    fake_cmd(fakebin, calls, "python")
+    py3 = fake_cmd(fakebin, calls, "python3")
+    fake_cmd(fakebin, calls, "py")
+    tools.install_python_tools(path=str(fakebin), python=str(py3))
+    assert not (fake_home / ".local" / "bin" / "py").exists()
+
+
+@posix_only
+def test_python_does_not_replace_an_existing_shim_file(fakebin, calls, fake_home):
+    fake_cmd(fakebin, calls, "python")
+    py3 = fake_cmd(fakebin, calls, "python3")
+    shim = fake_home / ".local" / "bin" / "py"
+    shim.parent.mkdir(parents=True)
+    shim.write_text("mine")
+    tools.install_python_tools(path=str(fakebin), python=str(py3))
+    assert shim.read_text() == "mine" and not shim.is_symlink()
