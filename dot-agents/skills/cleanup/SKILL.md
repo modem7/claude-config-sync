@@ -57,7 +57,7 @@ Never delete a candidate with `rm`, `docker`, `git` or `gh` directly: only `appl
 
 - `/tmp` on tmpfs frees memory, not disk.
 - Without `sudo`, system folders are undercounted and `system` items are skipped.
-- A stale clone with ignored or secret-looking files (`.env`, local databases) is `keep`. If the user wants it gone, name the files first, then pass `--allow-ignored ID` to both `scan` and `apply`.
+- A stale clone with ignored or secret-looking files (`.env`, local databases, recovery codes) is `keep`. If the user wants it gone, name the files first, then pass `--allow-ignored ID` to both `scan` and `apply`.
 - A Docker build cache cap needs a Docker restart, which the script does not do.
 - On a virtual machine, with `sudo` and after at least one removal, `apply` finishes with `fstrim`, so the host gets the space back.
 

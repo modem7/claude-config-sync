@@ -84,7 +84,9 @@ GENERATED = ARTIFACT_NAMES | {"site-packages", "dist-packages", "_cacache",
 SECRET_RE = re.compile(
     r"^(\.env(\..+)?|\.envrc|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.netrc"
     r"|\.git-credentials|\.pgpass|\.?credentials(\.(json|ya?ml|toml|ini))?"
-    r"|.*\.(pem|key|p12|pfx|jks|keystore|kdbx|gpg))$", re.I)
+    r"|.*\.(pem|key|p12|pfx|jks|keystore|kdbx|gpg)"
+    r"|.*(recovery[-_ ]?(phrase|key|codes?)|seed[-_ ]?phrase|backup[-_ ]?codes?)"
+    r".*\.(txt|md|pdf|csv|png|jpe?g|docx?))$", re.I)
 ENV_EXAMPLE_RE = re.compile(r"^\.env\.(example|sample|template|dist|defaults)$",
                             re.I)
 ARCHIVE_RE = re.compile(
@@ -1930,7 +1932,9 @@ def docker_state(ctx: Ctx) -> dict:
             c["Running"] = (i[2] == "true") if i else c.get("State") == "running"
     st["containers"] = cs
     r = run([*d, "buildx", "ls", "--format", "{{json .}}"], timeout=60)
-    st["builders"] = _djson_lines(r.stdout) if r.returncode == 0 else []
+    builders = _djson_lines(r.stdout) if r.returncode == 0 else []
+    # Some buildx versions (0.39) print every builder twice.
+    st["builders"] = list({b.get("Name"): b for b in builders}.values())
     return st
 
 

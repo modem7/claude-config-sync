@@ -351,6 +351,14 @@ def test_scan_writes_private_plan_and_deletes_nothing(env, capsys):
     assert it["id"] in out and "item by item" in out
 
 
+@pytest.mark.parametrize("name", ["keeper-recovery-phrase.txt", "github-recovery-codes.txt",
+                                  "wallet seed phrase.pdf", "backup_codes.txt"])
+def test_recovery_phrases_and_codes_are_keep(env, capsys, name):
+    _old_download(env, name)
+    _, _, plan = env.scan(capsys, "--only", "files")
+    assert items(plan, category="downloads")[0]["mark"] == "keep"
+
+
 def test_apply_is_a_dry_run_without_yes(env, capsys):
     f = _old_download(env)
     _, _, plan = env.scan(capsys, "--only", "files")
@@ -720,7 +728,8 @@ def _docker_rules(env: Env):
             {"ID": "c1", "Names": "webapp", "Image": "web:2", "State": "running",
              "CreatedAt": "2020-01-01 00:00:00 +0000 UTC"}) + "\n"},
         {"match": "inspect --format {{.Id}}", "out": "c1|sha256:bbb|true|2020\n"},
-        {"match": "buildx ls", "out": json.dumps({"Name": "b1", "Driver": "docker-container"}) + "\n"},
+        # buildx 0.39 prints every builder twice.
+        {"match": "buildx ls", "out": (json.dumps({"Name": "b1", "Driver": "docker-container"}) + "\n") * 2},
         {"match": "network ls", "out": ""},
         {"match": "volume inspect", "out": "[]"},
         {"match": "ps -a -q --filter volume=", "out": ""},
@@ -738,6 +747,7 @@ def test_docker_scan_marks_and_buildx_volume_guard(env, capsys):
     assert by["volume db"]["mark"] == "keep"
     assert by["container webapp (web:2, running)"]["category"] == "docker-containers"
     assert any(t.startswith("buildx builder b1: prune") for t in by)
+    assert len([i for i in plan["items"] if i["title"].startswith("buildx builder b1")]) == 2  # prune, remove
     code, _, err = env.apply(capsys, "--category", "docker-volumes", "--yes")
     assert code == 2 and "item by item" in err
     # Even if the plan is edited, the builder's volume is never removed.
