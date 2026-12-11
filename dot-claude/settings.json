@@ -185,6 +185,7 @@
     "code-review@claude-plugins-official": false,
     "commit-commands@claude-plugins-official": false,
     "security-guidance@claude-plugins-official": true,
+    "claude-security@claude-plugins-official": false,
     "docker@claude-plugins-official": false,
     "superpowers@superpowers-marketplace": true,
     "crowdsec@crowdsecurity": false,
