@@ -486,6 +486,15 @@ run_installer() {
   else
     url="$(git -C "$DIR" remote get-url origin </dev/null)"
   fi
+  # A new machine has no git identity, and the installer's sync commit
+  # needs one. Give the clone its own (repo-local; global config is left alone).
+  if [ "$DRY_RUN" -eq 0 ] && ! git -C "$DIR" var GIT_AUTHOR_IDENT >/dev/null 2>&1 </dev/null; then
+    local host
+    host="$(hostname 2>/dev/null || echo machine)"
+    say "No git user.name/user.email set: using claude-sync@$host.invalid for this clone only."
+    git -C "$DIR" config user.name "claude-sync ($host)" </dev/null
+    git -C "$DIR" config user.email "claude-sync@$host.invalid" </dev/null
+  fi
   [ "$HAVE_PROJECT_PATH" -eq 0 ] || args+=(--project-path "$PROJECT_PATH")
   [ "$HAVE_PROFILE" -eq 0 ] || args+=(--profile "$PROFILE_NAME")
   [ -z "$TIER" ] || args+=(--tier "$TIER")

@@ -421,6 +421,14 @@ function Invoke-ClaudeConfigGet {
         } else {
             $url = (Get-Output 'git' @('-C', $Dir, 'remote', 'get-url', 'origin')).Out.Trim()
         }
+        # A new machine has no git identity, and the installer's sync commit
+        # needs one. Give the clone its own (repo-local; global config is left alone).
+        if (-not $DryRun -and (Get-Output 'git' @('-C', $Dir, 'var', 'GIT_AUTHOR_IDENT')).Rc -ne 0) {
+            $hostName = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { 'machine' }
+            Say "No git user.name/user.email set: using claude-sync@$hostName.invalid for this clone only."
+            $null = Get-Output 'git' @('-C', $Dir, 'config', 'user.name', "claude-sync ($hostName)")
+            $null = Get-Output 'git' @('-C', $Dir, 'config', 'user.email', "claude-sync@$hostName.invalid")
+        }
         $pass = @()
         if ($ProjectPath) { $pass += @('--project-path', $ProjectPath) }
         if ($ProfileName) { $pass += @('--profile', $ProfileName) }

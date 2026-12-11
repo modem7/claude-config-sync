@@ -254,12 +254,25 @@ def test_python_on_windows_warns_when_the_user_install_fails_too(fakebin, calls,
 
 
 @posix_only
-def test_python_off_windows_never_retries_with_user(fakebin, calls, monkeypatch, capsys):
+def test_python_off_windows_retries_with_user_when_the_system_install_is_refused(
+    fakebin, calls, monkeypatch, capsys
+):
+    """A non-root Linux user cannot write /usr/local: fall back to the user site."""
+    monkeypatch.setattr(tools, "IS_WINDOWS", False)
+    fake_cmd(fakebin, calls, "python")
+    py3 = _pip_that_refuses_the_system_install(fakebin, calls)
+    tools.install_python_tools(path=str(fakebin), python=str(py3))
+    assert "python3 -E -P -m pip install --break-system-packages --user mcp<2 aiosqlite pyyaml" in logged(calls)
+    assert "Failed to install pip packages" not in out(capsys)
+
+
+@posix_only
+def test_python_off_windows_warns_when_the_user_install_fails_too(fakebin, calls, monkeypatch, capsys):
     monkeypatch.setattr(tools, "IS_WINDOWS", False)
     fake_cmd(fakebin, calls, "python")
     py3 = fake_cmd(fakebin, calls, "python3", rc=1)
     tools.install_python_tools(path=str(fakebin), python=str(py3))
-    assert "--user" not in logged(calls)
+    assert "--user" in logged(calls)
     assert "Failed to install pip packages" in out(capsys)
 
 

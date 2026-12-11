@@ -234,8 +234,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$LASTEXITCODE = 1; irm h
 >
 > - Ubuntu 24.04 and Fedora 45: it installed the missing tools and stopped at the GitHub login.
 > - The same two, with a stand-in `gh` and a local stand-in for the GitHub repo: `--tier basic`, `--tier full`, `--skip-python-deps` and `--project-path` reached the installer. Two known problems:
->   - On the `full` tier the pip packages failed with "Permission denied", yet the run exited 0 and `doctor` reported healthy.
->   - With no git `user.name` and `user.email` set, the installer fails. Set both first.
+>   - Both found problems are fixed but not yet re-run in a container: on the `full` tier the pip packages failed with "Permission denied" (now retried into the user site), and with no git identity the installer failed (`get.sh` now sets one for the clone only).
 > - Debian 12 and Ubuntu 22.04: with the distro `python3` present it stops and changes nothing. Without `python3` it installs packages first, then stops.
 >
 > **Not verified:** a real `gh auth login`, a clone of a real private repo, the npm and `ccusage` step, the `--profile` and `--dir` flags in a container, and a sync between two real machines. macOS has not been tried.

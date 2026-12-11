@@ -180,15 +180,15 @@ def _ensure_pip_packages(python: str) -> None:
     # can put a planted module on sys.path ahead of pip.
     if _run([python, "-I", "-m", "pip", "install", *flags, *PIP_PACKAGES]):
         return
-    if IS_WINDOWS:
-        # A Python whose own folder is read-only (the Microsoft Store one lives
-        # under WindowsApps) cannot take a system-wide install. Retry into the
-        # user's site. pip refuses --user under -I (isolated mode turns the
-        # user site off), so use -E (ignore PYTHON* variables) and -P (no
-        # working folder on sys.path) instead: the same protection.
-        print("Retrying with --user: the system-wide install was refused.")
-        if _run([python, "-E", "-P", "-m", "pip", "install", "--user", *PIP_PACKAGES]):
-            return
+    # A Python whose own folder is read-only (the Microsoft Store one on
+    # Windows, /usr/local on a non-root Linux user) cannot take a system-wide
+    # install. Retry into the user's site. pip refuses --user under -I
+    # (isolated mode turns the user site off), so use -E (ignore PYTHON*
+    # variables) and -P (no working folder on sys.path) instead: the same
+    # protection.
+    print("Retrying with --user: the system-wide install was refused.")
+    if _run([python, "-E", "-P", "-m", "pip", "install", *flags, "--user", *PIP_PACKAGES]):
+        return
     _warn("Failed to install pip packages — continuing.")
 
 
