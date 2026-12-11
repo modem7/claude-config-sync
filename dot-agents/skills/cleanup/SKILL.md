@@ -5,7 +5,7 @@ description: Use when a Linux machine is low on disk space, or the user asks to 
 
 # Cleanup
 
-Free disk space and tidy a Linux machine. Nothing is removed until the user has approved it. Needs Python 3.12 or later. Windows and macOS are not covered.
+Free disk space and tidy a Linux machine. Nothing is removed until the user has approved it. (Removing what the current session itself created is covered by the global `CLAUDE.md` rule, not by this skill.) Needs Python 3.12 or later. Windows and macOS are not covered.
 
 On Linux, the `disk-space-warn.sh` session-start hook points here when a disk is 80% full or more. That warning is not approval to remove anything.
 

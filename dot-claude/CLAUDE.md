@@ -32,6 +32,8 @@ Delete safe temporary files you created before ending the task. Do not work arou
 
 After a PR merges, remove its worktree and local branch (`git worktree remove`, `git branch -d`) and check that the remote branch is gone. Do not delete other branches unless you have checked they are merged and the user agrees. A dedicated cleanup agent is not needed for this.
 
+When a task has succeeded, also remove what this session created for it: Docker containers, images, volumes and buildx builders (`docker buildx rm`), test and scratch folders, worktrees and merged branches. Only what this session itself created: if you are not sure, leave it for the `cleanup` skill. Keep anything the user still needs or that is not merged, and say what you removed.
+
 ## Token usage (recommended)
 
 Match effort to task complexity and keep tool output lean — see global memory `feedback_token_optimisation.md` for the full list.
