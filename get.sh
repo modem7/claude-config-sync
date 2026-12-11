@@ -306,6 +306,47 @@ pkg_install() {
 
 # --- 2. git, python3, gh ---
 
+# apt only: the version apt would install for a package, or nothing.
+apt_candidate() {
+  apt-cache policy "$1" </dev/null 2>/dev/null |
+    sed -n 's/^ *Candidate: *//p' | first_version
+}
+
+# Before installing anything, stop if the repo's git or python3 is too old,
+# and report every such problem at once. Only apt can be asked cheaply.
+check_candidates() {
+  [ "$MGR" = apt-get ] && [ "$DRY_RUN" -eq 0 ] || return 0
+  local want="$1" bad="" cv
+  case " $want " in *" git "* | *" python3 "*) ;; *) return 0 ;; esac
+  ask_yes "Update the apt package lists to check which versions are available?" ||
+    die "Cannot check the available versions without 'apt-get update'. Install git 2.40+ and python3 3.12+, then re-run."
+  pkg_run apt-get update || die "apt-get update failed."
+  APT_UPDATED=1
+  case " $want " in
+    *" git "*)
+      cv="$(apt_candidate git)"
+      if ! ver_ge "$cv" 2 40; then
+        bad="yes"
+        err "git: this system's package repo offers ${cv:-nothing}; 2.40 or newer is needed."
+      fi
+      ;;
+  esac
+  case " $want " in
+    *" python3 "*)
+      cv="$(apt_candidate python3)"
+      if ! ver_ge "$cv" 3 12; then
+        bad="yes"
+        err "python3: this system's package repo offers ${cv:-nothing}; 3.12 or newer is needed."
+      fi
+      ;;
+  esac
+  [ -z "$bad" ] || {
+    err "Nothing was installed. Install git 2.40+ and python3 3.12+ some other way"
+    err "  (a newer OS release, backports or a trusted repo), then re-run."
+    exit 1
+  }
+}
+
 python_too_old() {
   local found="$1" where
   where="$(command -v python3 || true)"
@@ -351,6 +392,7 @@ check_tools() {
     manual_steps
     exit 1
   fi
+  check_candidates "$missing"
   for tool in $missing; do
     if [ "$tool" = git ] && [ -n "$gv" ]; then
       ask_yes "git $gv is older than 2.40. Upgrade it with $MGR?" || die "git 2.40+ is needed. Install it, then re-run."
