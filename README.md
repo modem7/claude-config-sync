@@ -6,7 +6,7 @@
 
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
 ![Linux](https://img.shields.io/badge/Linux-supported-success)
-![Windows](https://img.shields.io/badge/Windows-supported-success)
+![Windows](https://img.shields.io/badge/Windows-untested-lightgrey)
 ![macOS](https://img.shields.io/badge/macOS-untested-lightgrey)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)
 [![Built with Claude](https://img.shields.io/badge/built%20with-Claude-D97757?logo=claude&logoColor=white)](https://claude.com/claude-code)
@@ -227,17 +227,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$LASTEXITCODE = 1; irm h
 ```
 
 > [!WARNING]
-> `get.ps1` is **assumed to work on Windows, not verified**. It has been run only under PowerShell 7 on Linux (with stand-in programs, or only far enough to reject a bad repo name). It has **not** been tried on Windows, on Windows PowerShell 5.1, with real `winget`, or from a real `cmd.exe`. The exit code of the Command Prompt form has been checked only under PowerShell 7 on Linux. Try `-DryRun` first, and use Option B if anything looks wrong.
+> `get.ps1` is **assumed to work on Windows, not verified**: it has only been run on Linux (PowerShell 7, with stand-in programs), never on Windows, Windows PowerShell 5.1, with real `winget` or from a real `cmd.exe`. Try `-DryRun` first, and use Option B if anything looks wrong.
 
 > [!NOTE]
-> **What has been run of `get.sh`** (9 December 2026, throwaway containers, normal user with `sudo`):
->
-> - Ubuntu 24.04 and Fedora 45: it installed the missing tools and stopped at the GitHub login.
-> - The same two, with a stand-in `gh` and a local stand-in for the GitHub repo: `--tier basic`, `--tier full`, `--skip-python-deps` and `--project-path` reached the installer. Two known problems:
->   - Both found problems are fixed but not yet re-run in a container: on the `full` tier the pip packages failed with "Permission denied" (now retried into the user site), and with no git identity the installer failed (`get.sh` now sets one for the clone only).
-> - Debian 12 and Ubuntu 22.04: with the distro `python3` present it stops and changes nothing. Without `python3` it installs packages first, then stops.
->
-> **Not verified:** a real `gh auth login`, a clone of a real private repo, the npm and `ccusage` step, the `--profile` and `--dir` flags in a container, and a sync between two real machines. macOS has not been tried.
+> **Not verified for `get.sh`:** it has been run only in throwaway Linux containers (Ubuntu 24.04 and Fedora 45, normal user with `sudo`), with a stand-in `gh` and a local stand-in for the GitHub repo. These steps have not been tried: a real `gh auth login`, a clone of a real private repo, the push of a sync branch to it, the npm and `ccusage` step, the `--profile` and `--dir` flags in a container, and a sync between two real machines. macOS has not been tried.
 
 Piping a script from the internet into a shell runs it before you have read it. If you would rather read it first, download it, look at it, then run it:
 
