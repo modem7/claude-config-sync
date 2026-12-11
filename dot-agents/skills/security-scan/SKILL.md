@@ -11,7 +11,27 @@ Only scan code the user owns. The scan runs under the user's permissions and add
 
 ## Steps
 
-1. Confirm the target and cost. Ask once: whole codebase or this branch's changes, and effort `low`, `medium` or `high`. A scan costs real tokens; default to `--changes` at `low` if the user has no preference. Check `git status` first: scan a clean, intended checkout.
+0. Find where to run. This decides the rest.
+   - Inside a git checkout of the target repo: carry on at step 1.
+   - Not in a git repo (a fresh session, for example) and the user gave a repo or URL: do not run anything yet. Ask once whether to clone it into a scratch directory and scan the whole repo. Only on yes, clone into a new `mktemp -d` directory (never the project folder) with full history, not `--depth 1`, because `medium` and `high` read the git log, and run steps 2 to 5 from its root. A fresh clone has no branch changes, so the scope is the whole codebase (`--changes` would find nothing); size it as in step 1 and suggest the effort level.
+   - Afterwards, copy `CLAUDE-SECURITY-RESULTS.md` and the log out of the clone to the scratchpad, give the user the full paths, then delete the clone. Say what you removed.
+
+1. Size the target, then confirm scope and cost. Measure first, from the repo root:
+
+```bash
+git ls-files | grep -v -E '(^|/)(node_modules|vendor|dist|build|\.venv)/|\.(lock|min\.js|svg|png|jpg|pdf)$|package-lock\.json' > "$TMPDIR/scan-files.txt"
+wc -l < "$TMPDIR/scan-files.txt"; xargs -a "$TMPDIR/scan-files.txt" cat 2>/dev/null | wc -l
+```
+
+   That gives tracked files and lines with vendored, generated and binary files left out (the scan ignores vendored code too). Suggest a level from it. These bands are this skill's own rule of thumb, not the plugin's; the plugin only says `low` is one researcher, `medium` one per component (up to 48) and `high` two per component:
+
+   | Files | Lines | Suggest |
+   |---|---|---|
+   | under 150 | under 15,000 | `low` |
+   | 150 to 2,000 | 15,000 to 200,000 | `medium` |
+   | over 2,000 | over 200,000 | `medium`, or `high` if the user wants depth |
+
+   Whichever band is higher wins. Move up one level if the code handles auth, secrets, payments or untrusted input (look at the file names and README); never suggest `high` unprompted for a small repo. Say the numbers and the reason in one line, e.g. "412 files, 38k lines: I suggest `medium`", and note that `low` is cheaper but may miss things in a repo this size. Then ask once: whole codebase or this branch's changes (a scratch clone is always whole codebase), and effort `low`, `medium` or `high`. A scan costs real tokens; for a branch with no stated preference default to `--changes` at the suggested level. Check `git status` first: scan a clean, intended checkout. Skip this for a fresh scratch clone.
 
 2. Check the plugin is installed (it is off, not absent):
 
