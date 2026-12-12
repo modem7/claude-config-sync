@@ -61,3 +61,7 @@ The model in the table is each agent's default. The caller passes `model` (and `
 ## Standing request to use subagents
 
 `dot-claude/CLAUDE.md` states that using subagents is the owner's explicit request, for every agent defined (shared, profile or project). It targets the "do not spawn agents unless asked" default in cloud sessions on some plans. Its effect on that default is untested.
+
+## Sessions started from a cloud session
+
+`dot-claude/CLAUDE.md` tells Claude to pass `source_url` for the sync repo and the parent's `environment_id` whenever it calls `create_session`, because a child gets none of its parent's repos and otherwise starts with no synced config (no agents, skills, hooks or `CLAUDE.md`). The cloud setup script leaves a `CONFIG NOT APPLIED` `CLAUDE.md` in that case (README, "Claude Code on the web"; `docs/risks.md` row 49).

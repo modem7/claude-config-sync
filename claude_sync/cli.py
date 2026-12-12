@@ -235,6 +235,7 @@ def _main(argv: list[str], env: Mapping[str, str]) -> int:
         extras, args = args, []
         cmd, offline = "pull", True
         env = _remote_env(repo, env)
+        _drop_fallback_claude_md(env)
     sub = args[0] if args else ""
 
     # The capture and PR flow only runs with the clone on its default
@@ -349,6 +350,25 @@ def _remote_env(repo: Path, env: Mapping[str, str]) -> Mapping[str, str]:
             conf.write_bytes(b"TIER=basic\n")
             _exclude_locally(repo, f"machines/{host}.conf")
     return env
+
+
+FALLBACK_MARKER = "<!-- claude-sync: fallback -->"
+
+
+def _drop_fallback_claude_md(env: Mapping[str, str]) -> None:
+    """`remote` found a checkout, so the "CONFIG NOT APPLIED" CLAUDE.md the cloud
+    setup script writes when it has none is stale. Remove it only when it still
+    carries the marker on its first line: a CLAUDE.md of the user's is never touched.
+    The apply then writes the synced one, if the repo has one. Best effort."""
+    path = Path(env.get("CLAUDE_SYNC_CLAUDE_HOME") or Path.home() / ".claude") / "CLAUDE.md"
+    try:
+        if path.is_file() and not path.is_symlink():
+            with path.open(encoding="utf-8", errors="replace") as f:
+                first = f.readline().strip()
+            if first == FALLBACK_MARKER:
+                path.unlink()
+    except OSError:
+        pass
 
 
 def _exclude_locally(repo: Path, rel: str) -> None:

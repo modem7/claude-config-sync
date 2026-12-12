@@ -18,7 +18,7 @@ Unless the user has already named one, ask which tool to use before drawing. Rec
 
 Neither third-party tool writes `.excalidraw`. Built-in tools: draw here. A third-party tool that is turned off:
 
-1. Enable it: `python3 ~/claude-config/scripts/integration.py enable KIND NAME` (`plugin diagram-design@diagram-design` or `skill archify`; `py -3` on Windows).
+1. Enable it: `python3 ~/claude-config/scripts/integration.py enable KIND NAME` (`plugin diagram-design@diagram-design` or `skill archify`; `py -3` on Windows). In a cloud session the sync repo is at `/home/user/<repo name>/`, not `~/claude-config`: use `ls -d /home/user/*/claude-sync.sh` to find it.
 2. Start a new session to do the drawing, because a subagent here may not load it. Brief it with the task, where to save the output and the rules below. If you cannot start one, ask the user to.
 3. When the work is finished, including follow-ups the user wants, run the same command with `disable`. Leave it on if it was already on before step 1.
 4. Enabling a plugin edits `settings.json`, which config sync can capture. Check for an open sync PR that still enables it and tell the user; do not merge or close it yourself.
@@ -30,7 +30,7 @@ Once the tool is chosen, and before drawing or starting the new session, settle 
 
 1. Work out what the diagram has to show: structure, order of messages, decisions, states, data, time, ownership or quantities.
 2. Read the chosen tool's own list of types, which can be read while the tool is off. Do not pick from memory or default to an architecture diagram.
-   - `diagram-design`: "Visual-type guide" and the semantic patterns in `~/.claude/plugins/marketplaces/diagram-design/skills/diagram-design/SKILL.md`.
+   - `diagram-design`: "Visual-type guide" and the semantic patterns in `~/.claude/plugins/cache/diagram-design/diagram-design/<version>/skills/diagram-design/SKILL.md` (list `~/.claude/plugins/cache/diagram-design/diagram-design/` for the version).
    - `archify`: "Type router" in its `SKILL.md`, under `~/.claude/skills-disabled/archify/` while off and `~/.claude/skills/archify/` while on.
 3. Offer two to four types that fit this task, your recommendation first, each with one line on what it would show here. If a table or a few sentences would do better than any diagram, say so.
 4. Put the chosen type and what it should cover in the brief so they are not asked again. For `diagram-design` also give the size, the style, the font choice, what may be left out and the output format: it delivers HTML and exports SVG or PNG only when asked.

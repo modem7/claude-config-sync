@@ -702,6 +702,16 @@ if [ -z "$dir" ]; then
     echo "WARNING: could not clone ${SYNC_REPO} (a private repo cannot be cloned here)." >&2
     echo "WARNING: agents, skills and CLAUDE.md were NOT applied." >&2
     echo "WARNING: list the repo under Repositories in the environment settings." >&2
+    # Leave a note for Claude, so the session says the config is missing. Never
+    # replaces a CLAUDE.md that exists; a later good `remote` run removes this one.
+    if [ ! -e "$HOME/.claude/CLAUDE.md" ] && mkdir -p "$HOME/.claude"; then
+      {
+        echo "<!-- claude-sync: fallback -->"
+        printf '%s\n' "CONFIG NOT APPLIED. This cloud session has no checkout of the sync repo, so there is no synced CLAUDE.md, no agents, no hooks and no synced settings. Tell the user this in your first reply."
+        printf '%s\n' "To fix it: call add_repo for ${SYNC_REPO}, clone it, then run CLAUDE_SYNC_REMOTE=1 CLAUDE_SYNC_HOSTNAME=cloud ./claude-sync.sh remote --plugins --tools from the clone. That gives this session CLAUDE.md and skills; agents and hooks load only at session start, so ask the user to start a new session for them. Do not push anything."
+        printf '%s\n' "Cause: a session made with create_session gets none of its parent's repos unless source_url names the sync repo."
+      } > "$HOME/.claude/CLAUDE.md" 2>/dev/null || true
+    fi
   fi
 fi
 
@@ -718,7 +728,7 @@ Then:
 1. Check the script still starts with `#!/bin/bash`, and tap **Save changes**.
 2. **Get the sync repo into every session.** The setup script runs in the folder that holds the session's checkouts. It cannot read your saved secrets, so it cannot clone a private repo itself.
    - **Private sync repo (the normal case):** if the environment has a **Repositories** list, add the sync repo there. The platform then checks it out in every session on that environment, even one started with no repo ticked, so there is nothing to select each time. The new-session repo picker takes more than one repo, so you can still tick the sync repo yourself next to the project you are working on. Without the list or a ticked repo the config is not applied, and the script only prints a `WARNING` line. The Default environment has no such list, so make a new environment for this.
-   - **Public sync repo (for example a fork of the public template):** nothing more is needed. The script clones it when the session did not include it. Listing it under Repositories is still the more reliable route; the clone is a backstop.
+   - **Public sync repo:** the script clones it when the session did not include it, so a session still gets its config. Treat that as a backstop only: a repo that holds your private config should not be public, and `claude-sync.sh` refuses to push to a public repo. List it under Repositories as above.
 3. In the new session, check that `~/.claude/CLAUDE.md` and `~/.claude/agents/` are there (run `ls ~/.claude`, or ask Claude to). If they are missing, run `ls -d */` to see whether the sync repo was checked out.
 4. Sessions that were already running keep the old script; only new ones run the saved one. If you change the script later, save it and start another new session to try it.
 
@@ -731,6 +741,8 @@ The script is safe to paste as it is. It:
 - applies the config before it installs anything.
 
 `remote` takes only `--plugins` and `--tools`; any other word prints its usage, and the script's `exit 0` hides that failure unless you read the `WARNING` line. `CLAUDE_SYNC_REMOTE=1` is what tells `remote` it is in a cloud session; `remote` refuses to run without it on a machine you own, where it would replace your config with the `cloud` machine's.
+
+**Sessions that create sessions.** A cloud session can start another with `create_session`. That child gets none of its parent's repos: with no `source_url` it has no checkout of the sync repo, so it starts without `CLAUDE.md`, agents, skills or hooks, and nothing in the session says so on its own. The script above leaves a `~/.claude/CLAUDE.md` that starts with `CONFIG NOT APPLIED` when it finds no checkout and no `CLAUDE.md` exists, and Claude then tells you in its first reply and how to repair it. The next good `remote` run removes that file. To avoid it, pass `source_url` for the sync repo (and any repo the task needs) and the same `environment_id` when creating the session; the synced `CLAUDE.md` tells Claude to do this. Symptoms of a child without config: no `~/.claude/CLAUDE.md` of yours, only built-in agent types, and `~/.claude` holding only `skills/synced` and `plugins`. Everyone who set the environment up before this note must paste the current script again and start a new session, because a session keeps the script it started with.
 
 **Agents in cloud sessions.** On some plans a new session may not start subagents unless asked. The synced `CLAUDE.md` has a standing request that tells Claude to use your defined agents without asking. Its effect on that default is untested, but it worked in trial sessions, so check that file is in place (step 3) if an agent such as `script-writer` is not used.
 

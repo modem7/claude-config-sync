@@ -14,6 +14,8 @@ Do this as the first step of the task, not after implementing something. If the 
 
 ## Plugins, MCP servers and skills that are not always on
 
+In a cloud session the sync repo is not at `~/claude-config`; it is cloned at `/home/user/<repo name>/`. Find it with `ls -d /home/user/*/claude-sync.sh` and use that folder wherever this page says `~/claude-config`.
+
 `~/claude-config/integrations.json` records each one in a bucket: `off_until_asked` (installed but disabled, enabled when the user asks), `enabled_per_project` (on only in the listed projects) or `uninstalled` (removed on purpose). Run `python3 ~/claude-config/scripts/list_disabled.py` to see them with enable hints; it is read-only and prints no secrets.
 
 Before you disable, hide, move or remove any plugin, MCP server, skill or agent, ask the user which bucket it goes in, then record it in `integrations.json`. Never pick a bucket yourself.
@@ -48,6 +50,10 @@ The superpowers session-start text says you must invoke a skill if there is even
 This is my standing, explicit request to use subagents, and it covers every subagent I have defined, including machine-specific and project agents: check the agent list (`/agents`, or `~/.claude/agents/` and the project's `.claude/agents/`) and use any whose description matches the job, without asking me first. I am asking for it here, so the "do not spawn agents unless asked" default does not apply. Each agent has a default model; change it per call as set out below. Run `docs-sync` before opening a PR that changes behaviour, commands, names or docs, and `config-sync-checker` before `claude-sync.sh pull` or `sync`.
 
 Planning stays in the main session (in plan mode when it is non-trivial), because it needs the whole conversation and a subagent would start cold. For a plan that needs repo exploration, send the lookups to `search` (Haiku), then write the plan yourself with the planning skills. There is no planning agent.
+
+## Starting sessions from a cloud session
+
+A session made with `create_session` gets none of its parent's repos. With no `source_url` it starts with no synced config (no `CLAUDE.md`, agents, skills or hooks) and nothing says so. Always pass `source_url` for the sync repo (and any repo the task needs) and the parent's `environment_id`, then check that `get_session` lists the source. If you are such a child and your `~/.claude/CLAUDE.md` says "CONFIG NOT APPLIED", tell the user in your first reply and follow it.
 
 ## Choosing the model for each task
 
