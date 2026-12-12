@@ -330,6 +330,147 @@ For the second way:
 
 To see that a switcher and a sync do not disagree, run `claude-sync.sh sync --dry-run` and `claude-sync.sh doctor` from a normal terminal; neither reads the switcher's folder.
 
+## Use two Claude desktop accounts, including SSH sessions to a VM
+
+Status: tested on 2026-12-12 with two real accounts.
+
+- PC: Windows 10, Claude MSIX build, switcher 2.4.2.
+- The switcher's author tested on Windows 11 only.
+- See "Results" at the end for what was checked.
+
+Using more than one account is subject to Anthropic's terms.
+
+### What is shared and what is not
+
+- The [Claude Profile Switcher](https://github.com/PriyanshuGeTRekT/Claude-Code-Desktop-Switcher) gives each desktop account its own app data folder.
+- Each folder has its own sign-in. It is for the desktop app only, not the `claude` CLI.
+- claude-sync keeps working. It only ever touches `~/.claude` and `~/.agents`.
+- Both accounts share `~/.claude` on the PC, so one sync covers both.
+- For SSH sessions, Claude Code runs on the VM and reads the VM's own `~/.claude`.
+- Desktop does not copy your skills, hooks or `settings.json` to the VM. claude-sync on the VM supplies them for both accounts.
+- Desktop keeps the session's sign-in renewed only while it is running and connected.
+- An SSH session is charged to the account of the window you connect from.
+- Tested both ways with `/status`. Each window showed its own account.
+- So switching account in the switcher needs nothing on the VM.
+- The VM has its own login in `~/.claude/.credentials.json`, for example from claude-swap.
+- Only `claude` run on the VM itself (terminal, tmux) uses that login.
+- The switcher does not change the VM's own login.
+
+### Before you start
+
+1. Close Claude on the PC.
+2. Back up the app data and the chat history:
+
+   ```powershell
+   $dst = "$env:USERPROFILE\claude-backup-$(Get-Date -f yyyyMMdd)"
+   New-Item -ItemType Directory $dst -Force | Out-Null
+   $i = 0
+   Get-Item "$env:LOCALAPPDATA\Packages\Claude_*\LocalCache\Roaming\Claude","$env:APPDATA\Claude","$env:LOCALAPPDATA\Claude-Data" -ErrorAction SilentlyContinue | ForEach-Object { $i++; robocopy $_.FullName "$dst\data$i" /E /NFL /NDL /NJH /NJS | Out-Null }
+   robocopy "$env:USERPROFILE\.claude\projects" "$dst\claude-projects" /E /NFL /NDL /NJH /NJS | Out-Null
+   Get-ChildItem $dst
+   ```
+
+### Add the second account
+
+1. Skim the switcher script before running it. The install runs it with the execution policy bypassed.
+2. Install it:
+
+   ```powershell
+   irm https://github.com/PriyanshuGeTRekT/Claude-Code-Desktop-Switcher/releases/latest/download/ClaudeSwitcher.ps1 -OutFile "$env:TEMP\ClaudeSwitcher.ps1"; powershell -ExecutionPolicy Bypass -File "$env:TEMP\ClaudeSwitcher.ps1" -Install
+   ```
+
+3. Click **Add account**. A new Claude window opens at the sign-in screen.
+4. Say yes when it offers to send sign-ins to the right account.
+5. On the Store (MSIX) build, set **CLAUDE** to **Claude Profile Router**.
+   - On Windows 10 the page may not open for you, or may look different.
+   - Open **Settings**, then **Apps**, then **Default apps**.
+   - Open **Choose default apps by protocol**, or **Set defaults by app** and then **Claude Profile Router**.
+   - Set **CLAUDE** (`URL:claude`) to **Claude Profile Router**.
+   - Check it with the command below. It should say "sign-ins go to the account that asked".
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File "$env:TEMP\ClaudeSwitcher.ps1" -Status
+   ```
+
+   - If it says "waiting for one step", this setting is not done yet.
+6. Sign in with the second account.
+7. Press F2 to give it a name and colour.
+8. Open the **Code** tab once. Chat transfer needs this.
+
+### Add the VM to the second account
+
+1. In the second account's window, open the Code tab.
+2. Open the environment selector under the prompt box and choose **New environment**.
+3. Choose the **SSH** tab, then **Add SSH connection**.
+4. Enter the same host, port and key as the first account.
+5. Saved connections do not carry over between accounts. Add it again in each account.
+6. Start a test session in a scratch folder.
+7. Run `/status`. It should show the second account.
+8. Claude Code is already under `~/.claude/remote/` on the VM, so it should not reinstall.
+
+### Move Code chats between accounts
+
+This moves local chats and SSH chats.
+
+1. Finish the current turn in the source account.
+2. Select the source account in the switcher and click **Transfer chats**.
+3. Tick the chats and pick the target account.
+4. Open the chat in the target account and send one message.
+5. From then on use it in one account only.
+
+How it works:
+
+- Each chat has a small file, `claude-code-sessions\<account>\<organisation>\local_<id>.json`, in the app data folder.
+- SSH chats use the same `local_` file name.
+- An SSH chat file has `sshConfig` and `sshRemoteTranscriptPath` fields.
+- Transfer copies the file into the other account's folder.
+- The file is only a pointer. It holds no transcript.
+- A local chat's transcript stays in `~/.claude/projects` on the PC. Both accounts share it.
+- An SSH chat's transcript stays on the VM. Both accounts read the same one.
+- Tested with two real accounts on Windows 10. Old VM chats opened with their history and replied.
+- Test with a throwaway chat first.
+
+### Check that SSH chats were transferred
+
+1. Close Claude.
+2. Count the chat files that mention your VM host in each account's folder.
+3. The counts should be close. The target has one extra for each new chat you started in it.
+4. Replace `<vm-host>` with the host from your SSH connection.
+
+   ```powershell
+   $p = "$env:LOCALAPPDATA\ClaudeProfile-Account 2\claude-code-sessions"
+   (Get-ChildItem $p -Recurse -File -Filter 'local_*.json' | Select-String -SimpleMatch '<vm-host>' -List | Measure-Object).Count
+   ```
+
+5. Use your own account folder name in `$p`. The first account's folder is `$env:LOCALAPPDATA\Claude-Data\<id>\claude-code-sessions`.
+
+### If an SSH chat does not open after transfer
+
+1. Let the task in the old account finish.
+2. Run `/amhandoff` in that session. Or ask Claude to write a handoff file into the repo on the VM.
+3. In the second account, start an SSH session in the same folder.
+4. Tell it to read the handoff file.
+5. The old chat's history stays on the VM.
+
+### Rules for two accounts on one VM
+
+- One account per chat. Never have two windows in the same chat.
+- Never run `claude --resume` on the VM for a chat that Desktop is still running. Both would write to the same history.
+- For long tasks, keep that account's window open. Tick **Keep running** in the switcher.
+- When both accounts work in one repo, give each SSH connection its own **Worktree folder**.
+- Normal Chat-tab conversations live on Anthropic's servers. They cannot be moved.
+
+### Results (2026-12-12, Windows 10, MSIX build)
+
+- Transfer between two accounts works on this PC: yes
+- SSH connection needs adding again in the second account: yes
+- SSH chats appear in Transfer: yes
+- Transferred SSH chats open with their history: yes
+- `/status` shows the second account in an SSH session: yes
+- `/status` shows the first account in an SSH session from its own window: yes
+- The VM account follows the desktop window, with nothing changed on the VM: yes
+- Windows 10: the Settings page was not found at first. Setting the `claude` protocol by hand worked
+
 ## Publish the public mirror by hand
 
 Commit first; the tool refuses on a dirty tree.
