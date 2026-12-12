@@ -463,3 +463,20 @@ Answer `n`. Expect: the commands listed with the path of the `claude` found (`cl
 Expect: `Refused: no terminal to ask on and no --yes`, `exit=1`, nothing run.
 
 4. With `claude.cmd` (npm install), enable a plugin named `a&b@market` by hand. Expect: it is listed as not run ("characters this platform's shell would read") and no `'b' is not recognized` error.
+
+## W18. The cleanup skill (`cleanup_windows.py`)
+
+Tested only against fakes on Linux so far. Run it from a folder you will not remove.
+
+```powershell
+$cl = "$HOME\.agents\skills\cleanup\cleanup_windows.py"
+py -3 $cl scan
+```
+
+1. Not elevated: expect the usage report, candidates with marks, and the admin-only items (`system`, `C:\Windows\Temp`, `wsl`) shown as `keep` with "needs an elevated (administrator) shell". Nothing is deleted.
+2. Make a junction inside `%TEMP%` (`New-Item -ItemType Junction`) pointing at a folder you care about, with an old file in it. Scan, then apply it with `--yes`. Expect the junction gone and the target folder intact.
+3. Open a file in an old `%TEMP%` entry so it is locked, then apply. Expect "skipped: locked or in use", not a crash.
+4. `recycle-bin`: put a file in the Recycle Bin and apply the category. Expect it emptied and the freed size reported.
+5. In an administrator shell: scan again. Expect `system` (the update cache needs `--ids`, it carries a warning) and `wsl` offered. Apply `wsl` only when no distro or Docker Desktop work is running: it runs `wsl --shutdown`. Check the `.vhdx` shrinks, and note whether `Optimize-VHD` or `diskpart` did it.
+6. Apply `system` DISM item; expect `StartComponentCleanup` completes.
+7. Check `%LOCALAPPDATA%\claude-cleanup\removals.jsonl` lists each removal, and that a path in `%APPDATA%\claude-cleanup\keep` is never offered.

@@ -79,6 +79,10 @@ The bash is the baseline: anything not listed here behaves the same.
 - Each published file keeps the mode it has at `HEAD`, set in the mirror's index, not read from disk. So publishing from Windows (no executable bit, `core.filemode=false`) keeps `100755` scripts executable. The bash took the mode from the copied file.
 - It has no built-in public repo URL: set `CLAUDE_CONFIG_PUBLIC_REPO_URL` (the workflow does). The commit message names the source repo from `GITHUB_REPOSITORY`, else `origin`, else the folder name.
 
+### cleanup (Windows)
+
+`dot-agents/skills/cleanup/cleanup_windows.py` loads `cleanup_linux.py` as a private module and replaces its file, process and path helpers; the plan, keep list, git, Docker, CI and apply logic are shared. An import check in the Windows script fails if the Linux script renames a helper it replaces. Deliberate differences: no `scratch`, `packages` or `regrowth` categories, added `temp`, `recycle-bin` and `wsl`, and no disk-warning hook (Linux only).
+
 ## Line endings
 
 `.gitattributes` has `* text=auto eol=lf` and `*.ps1`, `*.cmd` and `*.bat` with `eol=crlf` (except `get.ps1` and `get.sh`, which stay LF). Its last lines unset `text` for `dot-claude/**`, `dot-agents/**` and `memory/**`, so git stores and checks out the synced files byte for byte: a CRLF `CLAUDE.md` stays CRLF and an LF `.ps1` hook stays LF. They come last so they win over the per-extension rules above them. Other files in the repo are still normalised as before. This applies to the bash too, since it is git that does it. `tests/py/test_gitattributes.py` checks this against a copy of the real file.

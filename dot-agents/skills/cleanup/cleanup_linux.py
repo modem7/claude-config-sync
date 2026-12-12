@@ -477,6 +477,9 @@ class Ctx:
         v = os.environ.get(var)
         return Path(v) if v and os.path.isabs(v) else self.home / default_rel
 
+    def default_log_path(self) -> Path:
+        return self.xdg("XDG_STATE_HOME", ".local/state") / "claude-cleanup" / "removals.jsonl"
+
     def short(self, p) -> str:
         s = str(p)
         h = str(self.home)
@@ -1156,7 +1159,7 @@ def classify_worktree(ctx: Ctx, repo: Path, default_ref: str | None,
     if not merged:
         return "keep", "not merged", []
     warns = []
-    if "/.claude/worktrees/" in str(path) + "/":
+    if "/.claude/worktrees/" in str(path).replace(os.sep, "/") + "/":
         warns.append("belongs to an AI app session (.claude/worktrees); it may still be open")
     gitfile = path / ".git"
     if recently_changed(gitfile, ctx.now) or recently_changed(path, ctx.now):
@@ -1267,7 +1270,7 @@ def artifact_check(ctx: Ctx, repo: Path, art: Path, days: int) -> str | None:
         return f"project active {age:.0f} days ago"
     if repo_dirty(repo):
         return "the repo has uncommitted or untracked work"
-    rel = os.path.relpath(art, repo)
+    rel = os.path.relpath(art, repo).replace(os.sep, "/")
     if git(repo, "check-ignore", "-q", "--", rel).returncode != 0:
         return "not ignored by git"
     if (git_out(repo, "ls-files", "--", rel) or "").strip():
@@ -3247,8 +3250,7 @@ def cmd_apply(args) -> int:
         return 2
     ctx = Ctx(args)
     ctx.offline = args.offline
-    ctx.log_path = Path(args.log_file).expanduser() if args.log_file else \
-        ctx.xdg("XDG_STATE_HOME", ".local/state") / "claude-cleanup" / "removals.jsonl"
+    ctx.log_path = Path(args.log_file).expanduser() if args.log_file else ctx.default_log_path()
     items = {d["id"]: Item(**d) for d in plan["items"]}
     chosen, errors, skipped = select_items(items, split_ids(args.ids), split_ids(args.category))
     if errors:
@@ -3302,14 +3304,22 @@ def cmd_apply(args) -> int:
         if fs and fs not in fs_first:
             fs_first[fs] = before
         try:
-            freed, err = execute(ctx, it)
+            ret = execute(ctx, it)  # (freed, error) or (freed, error, skipped notes)
+            freed, err = ret[0], ret[1]
+            notes = list(ret[2]) if len(ret) > 2 and ret[2] else []
         except Exception as exc:
-            freed, err = 0, f"error: {exc}"
+            freed, err, notes = 0, f"error: {exc}", []
         after = free_bytes(fs) if fs else None
         if fs:
             fs_last[fs] = after
         delta = (after - before) if (before is not None and after is not None) else None
         res.update(freed=freed, measured=delta)
+        for n in notes[:5]:
+            print(f"    skipped: {n}")
+        if len(notes) > 5:
+            print(f"    skipped: ... and {len(notes) - 5} more (--json lists all)")
+        if notes:
+            res["skipped"] = notes
         if err:
             print(f"    FAILED: {err}")
             res.update(status="failed", why=err)
@@ -3469,7 +3479,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0].startswith("_root-"):
         return _root_main(argv)
     if not sys.platform.startswith("linux"):
-        print("cleanup_linux.py runs on Linux only. A Windows version is planned separately.",
+        print("cleanup_linux.py runs on Linux only. On Windows, use cleanup_windows.py.",
               file=sys.stderr)
         return 2
     args = build_parser().parse_args(argv)

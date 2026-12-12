@@ -1,11 +1,11 @@
 ---
 name: cleanup
-description: Use when a Linux machine is low on disk space, or the user asks to free space, clean up caches, Docker, logs, old tool versions, stale clones, merged branches or worktrees, build artifacts, old downloads, claude.ai or CI artifacts, or wants a disk usage report.
+description: Use when a Linux or Windows machine is low on disk space, or the user asks to free space, clean up caches, Docker, logs, old tool versions, stale clones, merged branches or worktrees, build artifacts, old downloads, claude.ai or CI artifacts, or wants a disk usage report.
 ---
 
 # Cleanup
 
-Free disk space and tidy a Linux machine. Nothing is removed until the user has approved it. (Removing what the current session itself created is covered by the global `CLAUDE.md` rule, not by this skill.) Needs Python 3.12 or later. Windows and macOS are not covered.
+Free disk space and tidy a Linux or Windows machine. Nothing is removed until the user has approved it. (Removing what the current session itself created is covered by the global `CLAUDE.md` rule, not by this skill.) Needs Python 3.12 or later. macOS is not covered.
 
 On Linux, the `disk-space-warn.sh` session-start hook points here when a disk is 80% full or more. That warning is not approval to remove anything.
 
@@ -15,7 +15,26 @@ python3 ~/.agents/skills/cleanup/cleanup_linux.py scan
 
 Run it from a folder you will not remove: the script refuses the current working folder.
 
+## Windows
+
+Use `cleanup_windows.py` in place of `cleanup_linux.py`, with the same steps, commands and options (`py -3` if `python3` is not found). Quote the plan path when you pass it on.
+
+```powershell
+py -3 "$HOME\.agents\skills\cleanup\cleanup_windows.py" scan
+```
+
+- Differences from Linux: `temp` (old `%TEMP%` entries, 7 days, `--temp-days`), `recycle-bin`, and `wsl` (id only) are added; `scratch`, `packages` and `regrowth` do not exist; `system` is the Windows Update download cache and `DISM /StartComponentCleanup`.
+- `pkg-cache` also covers NuGet, winget, Chocolatey and Playwright.
+- `wsl` compacts the WSL and Docker Desktop virtual disks. It runs `wsl --shutdown`, which stops every distro and Docker Desktop, so say so before the user names it.
+- Steps that need an elevated (administrator) shell are shown as `keep` with that reason when the shell is not elevated: the `system` category, `C:\Windows\Temp` and `wsl`. To run them, start PowerShell as administrator.
+- Files in use are skipped and listed, not forced. Links and junctions are removed as links, never followed.
+- The Windows script has been tested only against fakes on Linux; tell the user if something behaves unexpectedly.
+- Keep list `%APPDATA%\claude-cleanup\keep`, removal log `%LOCALAPPDATA%\claude-cleanup\removals.jsonl`.
+- There is no session-start disk warning on Windows.
+
 ## Steps
+
+The commands, table and notes below describe Linux (`~`, `sudo`, `fstrim`); for Windows use the section above.
 
 1. **Scan.** `scan` prints the disk usage report, then every candidate with an id, a mark, size, age and reason, and writes a plan file. It prints only 8 per category, while `--category` takes the rest too: list them all with `--limit N` or `--json` before asking. For usage only, run `report`. It fetches git repos (`--prune`) and calls `gh`; `--offline` skips both, but then fewer branches and no stale clones can be offered.
 2. **Show the user** the free space, the biggest users (including ones no category covers) and the candidates by category with sizes. Marks:
