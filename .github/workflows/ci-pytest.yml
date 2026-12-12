@@ -1,10 +1,18 @@
 name: CI (pytest)
 
-# The full suite is slow, so run it only when code or tests change. A change
-# to docs, JSON or memory alone skips it (ci.yml still lints those).
+# The full suite takes about 6.5 minutes. Actions minutes are metered on a
+# private repo and free on a public one, so one workflow does both:
+#   - public repo (the mirror): the full suite on every PR and push;
+#   - private repo: only a guard subset (secret scan, deletion safety, apply,
+#     publish, origin check, backups, locking) on pull requests, and
+#     the full suite only when started by hand (Run workflow). A private push
+#     to the default branch runs nothing: the mirror runs the full suite once
+#     the publish lands.
+# A change to docs, JSON or memory alone skips it (ci.yml still lints those).
 on:
+  workflow_dispatch: {}
   push:
-    branches: [master]
+    branches: [master, main]
     paths:
       - "**.py"
       - "**.sh"
@@ -26,8 +34,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pytest:
-    # The Windows leg lives in ci-windows.yml, also behind a paths filter.
+  # Private repo, pull requests only: the tests the risk rows lean on most.
+  guard:
+    if: github.event.repository.private && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -42,5 +51,38 @@ jobs:
           PYTEST_VERSION: 9.2.0 # renovate: datasource=pypi depName=pytest
         run: python -m pip install "pytest==${{ env.PYTEST_VERSION }}"
 
+      # Keep in step with docs/risks.md: secret scan, apply and deletion
+      # safety, publish guards, origin visibility, backups, locking.
+      - name: Run guard subset
+        run: >-
+          python -m pytest -q --maxfail=5
+          tests/py/test_secretscan.py tests/py/test_capture_secretscan.py
+          tests/py/test_doctor_secretscan.py tests/py/test_safety.py
+          tests/py/test_syncfiles.py tests/py/test_publish.py
+          tests/py/test_pr.py tests/py/test_backups.py
+          tests/py/test_gitattributes.py tests/py/test_gitattributes_check.py
+          tests/py/test_skill_agent_files.py tests/py/test_safejson.py
+          tests/py/test_memorypath.py tests/py/test_machineconf.py
+          tests/py/test_get_scripts.py tests/py/test_lock.py
+          tests/py/test_cloud_setup_script.py
+
+  # Public repo (free minutes), or any repo when started by hand: everything.
+  full:
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    # The Windows leg lives in ci-windows.yml, also behind a paths filter.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.15"
+
+      - name: Install pytest
+        env:
+          PYTEST_VERSION: 9.2.0 # renovate: datasource=pypi depName=pytest
+        run: python -m pip install "pytest==${{ env.PYTEST_VERSION }}"
+
       - name: Run pytest suite
-        run: python -m pytest tests/py -v
+        run: python -m pytest tests/py -q

@@ -1,8 +1,23 @@
 name: CI (Windows)
 
-# Windows runners bill at 2x on this private repo, so run only on PRs that
-# touch code or tests the Windows port depends on.
+# Windows runners bill at 2x on a private repo and are free on a public one.
+# On the private repo, run a short subset (links, junctions, shims, locking,
+# safe JSON) on PRs that touch code or tests the Windows port depends on. On
+# the public repo, run the full smoke list on PRs and pushes. Start it by hand
+# (Run workflow) to get the full list on the private repo.
 on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths:
+      - claude_sync/**
+      - scripts/**
+      - lib/**
+      - tests/py/**
+      - "*.sh"
+      - "*.cmd"
+      - pytest.ini
+      - .github/workflows/ci-windows.yml
   pull_request:
     paths:
       - claude_sync/**
@@ -21,6 +36,9 @@ concurrency:
 
 jobs:
   pytest:
+    # A push runs only on the public repo (default branch `main`); the private
+    # repo's pull requests already ran.
+    if: ${{ github.event_name != 'push' || !github.event.repository.private }}
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -38,4 +56,10 @@ jobs:
       # Smoke subset only: the Windows-specific paths (links, install, shims,
       # locking). The full suite runs on Linux; on Windows it took 17+ min.
       - name: Run Windows smoke tests
+        if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
         run: python -m pytest tests/py/test_dir_links.py tests/py/test_install.py tests/py/test_shims.py tests/py/test_skilllinks.py tests/py/test_lock.py tests/py/test_integration.py tests/py/test_safejson.py tests/py/test_list_disabled.py tests/py/test_mcpdoctor.py tests/py/test_mcpsync.py tests/py/test_secretscan.py tests/py/test_cleanup_windows.py tests/py/test_skill_agent_files.py "tests/py/test_preview.py::test_a_junction_inside_a_live_tree_is_not_written_through" "tests/py/test_preview.py::test_a_folder_link_in_the_clone_is_previewed_like_the_real_pull" "tests/py/test_preview.py::test_a_preview_changes_nothing[sync]" "tests/py/test_preview.py::test_read_only_git_objects_do_not_stop_the_cleanup" -q
+
+      # Private repo (2x billing): only the paths that exist for Windows.
+      - name: Run Windows short subset
+        if: ${{ github.event.repository.private && github.event_name != 'workflow_dispatch' }}
+        run: python -m pytest tests/py/test_dir_links.py tests/py/test_shims.py tests/py/test_skilllinks.py tests/py/test_lock.py tests/py/test_cleanup_windows.py tests/py/test_safejson.py "tests/py/test_preview.py::test_a_junction_inside_a_live_tree_is_not_written_through" "tests/py/test_preview.py::test_a_folder_link_in_the_clone_is_previewed_like_the_real_pull" -q
