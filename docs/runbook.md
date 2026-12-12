@@ -361,38 +361,39 @@ Using more than one account is subject to Anthropic's terms.
 1. Close Claude on the PC.
 2. Back up the app data and the chat history:
 
-   ```powershell
-   $dst = "$env:USERPROFILE\claude-backup-$(Get-Date -f yyyyMMdd)"
-   New-Item -ItemType Directory $dst -Force | Out-Null
-   $i = 0
-   Get-Item "$env:LOCALAPPDATA\Packages\Claude_*\LocalCache\Roaming\Claude","$env:APPDATA\Claude","$env:LOCALAPPDATA\Claude-Data" -ErrorAction SilentlyContinue | ForEach-Object { $i++; robocopy $_.FullName "$dst\data$i" /E /NFL /NDL /NJH /NJS | Out-Null }
-   robocopy "$env:USERPROFILE\.claude\projects" "$dst\claude-projects" /E /NFL /NDL /NJH /NJS | Out-Null
-   Get-ChildItem $dst
-   ```
+    ```powershell
+    $dst = "$env:USERPROFILE\claude-backup-$(Get-Date -f yyyyMMdd)"
+    New-Item -ItemType Directory $dst -Force | Out-Null
+    $i = 0
+    Get-Item "$env:LOCALAPPDATA\Packages\Claude_*\LocalCache\Roaming\Claude","$env:APPDATA\Claude","$env:LOCALAPPDATA\Claude-Data" -ErrorAction SilentlyContinue | ForEach-Object { $i++; robocopy $_.FullName "$dst\data$i" /E /NFL /NDL /NJH /NJS | Out-Null }
+    robocopy "$env:USERPROFILE\.claude\projects" "$dst\claude-projects" /E /NFL /NDL /NJH /NJS | Out-Null
+    Get-ChildItem $dst
+    ```
 
 ### Add the second account
 
 1. Skim the switcher script before running it. The install runs it with the execution policy bypassed.
 2. Install it:
 
-   ```powershell
-   irm https://github.com/PriyanshuGeTRekT/Claude-Code-Desktop-Switcher/releases/latest/download/ClaudeSwitcher.ps1 -OutFile "$env:TEMP\ClaudeSwitcher.ps1"; powershell -ExecutionPolicy Bypass -File "$env:TEMP\ClaudeSwitcher.ps1" -Install
-   ```
+    ```powershell
+    irm https://github.com/PriyanshuGeTRekT/Claude-Code-Desktop-Switcher/releases/latest/download/ClaudeSwitcher.ps1 -OutFile "$env:TEMP\ClaudeSwitcher.ps1"; powershell -ExecutionPolicy Bypass -File "$env:TEMP\ClaudeSwitcher.ps1" -Install
+    ```
 
 3. Click **Add account**. A new Claude window opens at the sign-in screen.
 4. Say yes when it offers to send sign-ins to the right account.
 5. On the Store (MSIX) build, set **CLAUDE** to **Claude Profile Router**.
-   - On Windows 10 the page may not open for you, or may look different.
-   - Open **Settings**, then **Apps**, then **Default apps**.
-   - Open **Choose default apps by protocol**, or **Set defaults by app** and then **Claude Profile Router**.
-   - Set **CLAUDE** (`URL:claude`) to **Claude Profile Router**.
-   - Check it with the command below. It should say "sign-ins go to the account that asked".
+    - On Windows 10 the page may not open for you, or may look different.
+    - Open **Settings**, then **Apps**, then **Default apps**.
+    - Open **Choose default apps by protocol**, or **Set defaults by app** and then **Claude Profile Router**.
+    - Set **CLAUDE** (`URL:claude`) to **Claude Profile Router**.
+    - Check it with the command below. It should say "sign-ins go to the account that asked".
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File "$env:TEMP\ClaudeSwitcher.ps1" -Status
-   ```
+    ```powershell
+    powershell -ExecutionPolicy Bypass -File "$env:TEMP\ClaudeSwitcher.ps1" -Status
+    ```
 
-   - If it says "waiting for one step", this setting is not done yet.
+    - If it says "waiting for one step", this setting is not done yet.
+
 6. Sign in with the second account.
 7. Press F2 to give it a name and colour.
 8. Open the **Code** tab once. Chat transfer needs this.
@@ -437,10 +438,10 @@ How it works:
 3. The counts should be close. The target has one extra for each new chat you started in it.
 4. Replace `<vm-host>` with the host from your SSH connection.
 
-   ```powershell
-   $p = "$env:LOCALAPPDATA\ClaudeProfile-Account 2\claude-code-sessions"
-   (Get-ChildItem $p -Recurse -File -Filter 'local_*.json' | Select-String -SimpleMatch '<vm-host>' -List | Measure-Object).Count
-   ```
+    ```powershell
+    $p = "$env:LOCALAPPDATA\ClaudeProfile-Account 2\claude-code-sessions"
+    (Get-ChildItem $p -Recurse -File -Filter 'local_*.json' | Select-String -SimpleMatch '<vm-host>' -List | Measure-Object).Count
+    ```
 
 5. Use your own account folder name in `$p`. The first account's folder is `$env:LOCALAPPDATA\Claude-Data\<id>\claude-code-sessions`.
 
