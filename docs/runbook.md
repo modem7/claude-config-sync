@@ -308,6 +308,27 @@ The machine's new `.conf` goes out through its sync PR; repair pushes nothing to
 
 On Windows, run `install.cmd --repair` from a prompt whose folder is outside the clone (for example `cd /d %USERPROFILE%` first): Windows cannot delete a folder a shell is using.
 
+## Use claude-sync beside an account switcher
+
+Account switchers such as [claude-swap](https://github.com/realiti4/claude-swap) work in two ways, and claude-sync copes with both.
+
+- **Switching the default login** (`switch`, `auto`). The tool rewrites `~/.claude/.credentials.json` and the `oauthAccount` key in `~/.claude.json`. claude-sync never captures or applies either file: it copies only the items named in `claude_sync/syncfiles.py`, and `DENYLISTED_FILENAMES` in `claude_sync/safety.py` refuses them if one ever turns up, and the MCP merge (`MCP_SYNC=on`) touches only `mcpServers`. Nothing to do.
+- **Per-terminal profiles** (`run`). Claude Code starts with `CLAUDE_CONFIG_DIR` set to a profile folder outside `~/.claude`. The profile holds symlinks to `settings.json`, `keybindings.json`, `CLAUDE.md`, `skills/`, `commands/`, `agents/` and `rules/` in `~/.claude`, and, when history sharing is on, to `projects/` and `history.jsonl`. It also keeps its own `.credentials.json` and `.claude.json`.
+
+For the second way:
+
+- claude-sync reads and writes only `~/.claude` and `~/.agents`, whatever `CLAUDE_CONFIG_DIR` says (`CLAUDE_SYNC_CLAUDE_HOME` is the only override). The `SessionStart` and `SessionEnd` hooks therefore sync the default home, and never the profile folder.
+- Apply replaces files in place and mirrors folders in place, so the profile's links keep resolving and show the new content at once. It never opens the profile folder. A folder the repo has emptied stays a folder. `tests/py/test_claude_swap_coexistence.py` pins this.
+- A change made inside a profile session through a link (`/config`, for example) lands in `~/.claude` and is captured by the next sync like any other edit.
+- Anything else a profile session writes into a linked folder is a local-only file in `~/.claude`. The next apply deletes it, after copying it to the apply backups (`~/.claude/.claude-sync-backups/`).
+- **Copied, not linked:** the user-scope `mcpServers` key is copied into each profile when it is set up, so a profile's copy goes stale until the tool refreshes it.
+- **Not linked into a profile** (from the tool's source, version 1.6.0): `plugins/`, `hooks/` and the per-project settings. A profile session has no plugin skills or plugin hooks, and the hook scripts its `settings.json` names must be reachable by the absolute or `$HOME` path they use. If that matters, check `claude-swap` for a newer option before copying anything by hand: a copy in a profile folder is never synced and goes stale.
+- Do not point `CLAUDE_SYNC_CLAUDE_HOME` at a profile folder. Apply would then replace its file links (`CLAUDE.md`, `settings.json`) with plain copies, and write through its folder links into `~/.claude`.
+
+**Desktop app connected to this machine over SSH.** A desktop window on another computer, with its own sign-in (for example a second profile started with `--user-data-dir`), appears to be charged to that window's account, not to the account the switcher has active on this machine. Two readings agreed, so this is likely but not confirmed. The switcher then only decides the account for sessions started on this machine itself, such as `claude` in a terminal. Do not rely on a `switch` here to change which account a desktop window uses. The switcher's own `desktop` command does not work with the Windows MSIX install of the app. `--user-data-dir` is community-reported, not documented by Anthropic, and may change after an app update. The `claude://` sign-in link goes to whichever instance is running, so sign in each profile with the other closed.
+
+To see that a switcher and a sync do not disagree, run `claude-sync.sh sync --dry-run` and `claude-sync.sh doctor` from a normal terminal; neither reads the switcher's folder.
+
 ## Publish the public mirror by hand
 
 Commit first; the tool refuses on a dirty tree.
