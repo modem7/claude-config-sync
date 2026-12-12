@@ -14,6 +14,8 @@ What it looks at, most urgent first:
 
 1. The last hook sync failed: the newest result line the hooks append to
    ~/.claude/claude-config-sync.log (`claude-sync-hook: <event> exit=<rc>`).
+   The cloud setup script writes the same line with event `SetupScript` when its clone
+   or `remote` fails.
 2. An offline subset of `doctor`: a stuck rebase, a hook settings.json runs
    that does not exist, a hook tracked without the exec bit, a project
    path whose memory folder name is too long.

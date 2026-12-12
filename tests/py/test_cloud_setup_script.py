@@ -88,16 +88,69 @@ def test_a_found_checkout_writes_no_fallback(script, tmp_path):
     assert "WARNING" not in r.stderr
 
 
-def test_a_failed_remote_still_exits_zero_and_warns(script, tmp_path):
+def _checkout(tmp_path: Path, rc: int, stderr: str = "boom") -> None:
     work = tmp_path / "work" / "repo"
     (work / "machines").mkdir(parents=True)
     sh = work / "claude-sync.sh"
-    sh.write_text("#!/bin/sh\nexit 1\n")
+    sh.write_text(f"#!/bin/sh\necho {stderr} >&2\nexit {rc}\n")
     sh.chmod(0o755)
+
+
+@pytest.mark.parametrize("rc", [1, 2, 124])
+def test_a_failed_remote_exits_zero_warns_logs_and_leaves_a_note(script, tmp_path, rc):
+    _checkout(tmp_path, rc)
     r, md, _ = _run(script, tmp_path)
     assert r.returncode == 0
-    assert "WARNING: claude-sync remote failed in repo" in r.stderr
-    assert not md.exists()  # the checkout exists, so the add_repo advice would be wrong
+    assert f"WARNING: claude-sync remote failed in repo (exit {rc})" in r.stderr
+    text = md.read_text()
+    assert text.splitlines()[0] == MARKER
+    assert f"failed with exit {rc}" in text and "claude-sync.sh remote --plugins --tools" in text
+    assert str(tmp_path / "work" / "repo") in text
+    log = (tmp_path / "home" / ".claude" / "claude-config-sync.log").read_text()
+    assert re.search(rf"^claude-sync-hook: SetupScript exit={rc} \d{{4}}-", log, re.M)
+
+
+def test_a_failed_remote_never_replaces_an_existing_claude_md(script, tmp_path):
+    _checkout(tmp_path, 1)
+    md = tmp_path / "home" / ".claude" / "CLAUDE.md"
+    md.parent.mkdir(parents=True)
+    md.write_text("# applied before the failure\n")  # for example the apply worked and --tools failed
+    r, _, _ = _run(script, tmp_path)
+    assert r.returncode == 0
+    assert md.read_text() == "# applied before the failure\n"
+
+
+def test_a_failed_clone_is_logged_as_a_failure_too(script, tmp_path):
+    r, _, _ = _run(script, tmp_path)
+    log = (tmp_path / "home" / ".claude" / "claude-config-sync.log").read_text()
+    assert "WARNING: could not clone acme/sync-repo" in log
+    assert re.search(r"^claude-sync-hook: SetupScript exit=1 ", log, re.M)
+
+
+def test_a_good_run_logs_nothing(script, tmp_path):
+    _checkout(tmp_path, 0, stderr="fine")
+    r, md, _ = _run(script, tmp_path)
+    assert r.returncode == 0 and "WARNING" not in r.stderr
+    assert not md.exists()
+    assert not (tmp_path / "home" / ".claude" / "claude-config-sync.log").exists()
+
+
+def test_an_unwritable_home_still_exits_zero(script, tmp_path):
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / ".claude").write_text("a file where the folder should be")
+    r, _, _ = _run(script, tmp_path)
+    assert r.returncode == 0
+    assert "WARNING: could not clone" in r.stderr
+
+
+def test_status_reads_the_setup_script_failure(script, tmp_path):
+    """The line the script logs is the one `status` reads (P5)."""
+    from claude_sync import status
+
+    _checkout(tmp_path, 1)
+    _run(script, tmp_path)
+    claude_home = tmp_path / "home" / ".claude"
+    assert status.last_hook_result(claude_home) == ("SetupScript", 1)
 
 
 def test_the_two_readmes_carry_the_same_script():

@@ -681,8 +681,31 @@ Paste this into **Setup script**. Change `OWNER/REPO` on the `SYNC_REPO` line to
 # Apply the synced Claude config in this fresh container. The sync repo is the
 # checkout that has a machines/ folder. If the session did not include it, try to
 # clone it (this only works for a public repo). Always exits 0 so a problem never
-# blocks the session, but every problem prints a WARNING line.
+# blocks the session, but every problem prints a WARNING line, is appended to
+# ~/.claude/claude-config-sync.log (where `claude-sync.sh status` looks), and,
+# when there is no CLAUDE.md yet, is written into one so Claude tells you.
 SYNC_REPO="OWNER/REPO"
+LOG="$HOME/.claude/claude-config-sync.log"
+CLAUDE_MD="$HOME/.claude/CLAUDE.md"
+
+warn() {
+  echo "WARNING: $*" >&2
+  { mkdir -p "$HOME/.claude" && echo "WARNING: $*" >> "$LOG"; } 2>/dev/null || true
+}
+log_failure() {
+  { mkdir -p "$HOME/.claude" \
+    && echo "claude-sync-hook: SetupScript exit=$1 $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$LOG"; } 2>/dev/null || true
+}
+# Never replaces a CLAUDE.md that exists; a later good `remote` run removes this one.
+leave_note() {
+  [ -e "$CLAUDE_MD" ] && return 0
+  mkdir -p "$HOME/.claude" 2>/dev/null || return 0
+  {
+    echo "<!-- claude-sync: fallback -->"
+    printf '%s\n' "CONFIG NOT APPLIED. $1 Tell the user this in your first reply."
+    printf '%s\n' "$2 Do not push anything."
+  } > "$CLAUDE_MD" 2>/dev/null || true
+}
 find_sync() {
   for d in */; do
     if [ -f "${d}claude-sync.sh" ] && [ -d "${d}machines" ]; then
@@ -699,26 +722,25 @@ if [ -z "$dir" ]; then
   if timeout 120 git clone --depth 50 "https://github.com/${SYNC_REPO}.git" sync-repo >&2; then
     dir=sync-repo
   else
-    echo "WARNING: could not clone ${SYNC_REPO} (a private repo cannot be cloned here)." >&2
-    echo "WARNING: agents, skills and CLAUDE.md were NOT applied." >&2
-    echo "WARNING: list the repo under Repositories in the environment settings." >&2
-    # Leave a note for Claude, so the session says the config is missing. Never
-    # replaces a CLAUDE.md that exists; a later good `remote` run removes this one.
-    if [ ! -e "$HOME/.claude/CLAUDE.md" ] && mkdir -p "$HOME/.claude"; then
-      {
-        echo "<!-- claude-sync: fallback -->"
-        printf '%s\n' "CONFIG NOT APPLIED. This cloud session has no checkout of the sync repo, so there is no synced CLAUDE.md, no agents, no hooks and no synced settings. Tell the user this in your first reply."
-        printf '%s\n' "To fix it: call add_repo for ${SYNC_REPO}, clone it, then run CLAUDE_SYNC_REMOTE=1 CLAUDE_SYNC_HOSTNAME=cloud ./claude-sync.sh remote --plugins --tools from the clone. That gives this session CLAUDE.md and skills; agents and hooks load only at session start, so ask the user to start a new session for them. Do not push anything."
-        printf '%s\n' "Cause: a session made with create_session gets none of its parent's repos unless source_url names the sync repo."
-      } > "$HOME/.claude/CLAUDE.md" 2>/dev/null || true
-    fi
+    warn "could not clone ${SYNC_REPO} (a private repo cannot be cloned here)."
+    warn "agents, skills and CLAUDE.md were NOT applied."
+    warn "list the repo under Repositories in the environment settings."
+    log_failure 1
+    leave_note "This cloud session has no checkout of the sync repo, so there is no synced CLAUDE.md, no agents, no hooks and no synced settings." \
+      "To fix it: call add_repo for ${SYNC_REPO}, clone it, then run CLAUDE_SYNC_REMOTE=1 CLAUDE_SYNC_HOSTNAME=cloud ./claude-sync.sh remote --plugins --tools from the clone. That gives this session CLAUDE.md and skills; agents and hooks load only at session start, so ask the user to start a new session for them. Cause: a session made with create_session gets none of its parent's repos unless source_url names the sync repo."
   fi
 fi
 
 if [ -n "$dir" ]; then
   (cd "$dir" && CLAUDE_SYNC_REMOTE=1 CLAUDE_SYNC_HOSTNAME=cloud \
-    timeout 600 ./claude-sync.sh remote --plugins --tools) \
-    || echo "WARNING: claude-sync remote failed in ${dir}: config NOT applied" >&2
+    timeout 600 ./claude-sync.sh remote --plugins --tools)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    warn "claude-sync remote failed in ${dir} (exit ${rc}): config NOT applied"
+    log_failure "$rc"
+    leave_note "claude-sync.sh remote failed with exit ${rc} in $(pwd)/${dir}." \
+      "To see why: run CLAUDE_SYNC_REMOTE=1 CLAUDE_SYNC_HOSTNAME=cloud ./claude-sync.sh remote --plugins --tools from that folder, and show the user its output. Agents and hooks load only at session start, so a repair here gives this session CLAUDE.md and skills; ask the user to start a new session for the rest."
+  fi
 fi
 exit 0
 ```
@@ -736,11 +758,11 @@ The script is safe to paste as it is. It:
 
 - finds the sync repo by its `machines/` folder;
 - always exits 0, so it cannot stop a session from starting;
-- prints a `WARNING` line for each thing that goes wrong (clone failed, `remote` failed);
+- prints a `WARNING` line for each thing that goes wrong (clone failed, `remote` failed), appends it to `~/.claude/claude-config-sync.log` with a `claude-sync-hook: SetupScript exit=<code>` line that `claude-sync.sh status` reports in the next session once the synced hooks are in place, and, when no `CLAUDE.md` exists yet, writes a `CONFIG NOT APPLIED` one so Claude tells you (a failed `remote` after the apply leaves your `CLAUDE.md` alone);
 - gives the installs ten minutes (`timeout 600`), so a hung download cannot hold the session up;
 - applies the config before it installs anything.
 
-`remote` takes only `--plugins` and `--tools`; any other word prints its usage, and the script's `exit 0` hides that failure unless you read the `WARNING` line. `CLAUDE_SYNC_REMOTE=1` is what tells `remote` it is in a cloud session; `remote` refuses to run without it on a machine you own, where it would replace your config with the `cloud` machine's.
+`remote` takes only `--plugins` and `--tools`; any other word prints its usage, and the script's `exit 0` hides that failure unless you read the `WARNING` line, the log or Claude's first reply. `CLAUDE_SYNC_REMOTE=1` is what tells `remote` it is in a cloud session; `remote` refuses to run without it on a machine you own, where it would replace your config with the `cloud` machine's.
 
 **Sessions that create sessions.** A cloud session can start another with `create_session`. That child gets none of its parent's repos: with no `source_url` it has no checkout of the sync repo, so it starts without `CLAUDE.md`, agents, skills or hooks, and nothing in the session says so on its own. The script above leaves a `~/.claude/CLAUDE.md` that starts with `CONFIG NOT APPLIED` when it finds no checkout and no `CLAUDE.md` exists, and Claude then tells you in its first reply and how to repair it. The next good `remote` run removes that file. To avoid it, pass `source_url` for the sync repo (and any repo the task needs) and the same `environment_id` when creating the session; the synced `CLAUDE.md` tells Claude to do this. Symptoms of a child without config: no `~/.claude/CLAUDE.md` of yours, only built-in agent types, and `~/.claude` holding only `skills/synced` and `plugins`. Everyone who set the environment up before this note must paste the current script again and start a new session, because a session keeps the script it started with.
 

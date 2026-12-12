@@ -718,3 +718,11 @@ def test_a_failure_message_and_hint_are_redacted(world, monkeypatch):
     assert rc == 1
     assert "s3cret" not in out and "ghp_" not in out
     assert "https://example.invalid/x.git" in out
+
+
+def test_remote_with_a_bad_cloud_hostname_fails_loudly_and_applies_nothing(world):
+    c = _remote_world(world)
+    rc, out = world.cli(c, "remote", env={**c.env(), "CLAUDE_SYNC_REMOTE": "1", "CLAUDE_SYNC_HOSTNAME": "bad name!"})
+    assert rc == 1
+    assert "Not a valid hostname: bad name!" in out and "CLAUDE_SYNC_HOSTNAME" in out
+    assert not (c.claude / "CLAUDE.md").exists()
