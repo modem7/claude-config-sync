@@ -1015,6 +1015,13 @@ def not_on_remote(repo: Path, sha: str) -> int:
     return int(out.strip()) if out and out.strip().isdigit() else 1 << 30
 
 
+def _safe(fn, *a):
+    try:
+        return fn(*a)
+    except Exception:
+        return None
+
+
 def fetch_prune(repo: Path) -> bool:
     if not origin_url(repo):
         return False
@@ -2849,7 +2856,10 @@ def v_branch(ctx: Ctx, it: Item) -> str | None:
         return "branch is checked out"
     fetch_ok = None
     if not ctx.offline and origin_url(repo):
-        fetch_ok = fetch_prune(repo)
+        fk = ("fetched", str(repo))
+        if fk not in ctx._pr_cache:
+            ctx._pr_cache[fk] = fetch_prune(repo)
+        fetch_ok = ctx._pr_cache[fk]
         if not fetch_ok:
             return "fetch failed: cannot verify that its work is pushed"
         b = _repo_branch(repo, p["branch"]) or b
@@ -3271,6 +3281,18 @@ def cmd_apply(args) -> int:
         print("DRY RUN: nothing is removed. Re-run with --yes to act.")
     if age_h > 24:
         print(f"Note: the plan is {age_h:.0f} hours old; every item is checked again anyway.")
+    if not ctx.offline:
+        # Warm the network caches in parallel; validation then hits the cache.
+        brs = [it for it in chosen if it.kind == "git-branch"]
+        def _warm(it):
+            repo = Path(it.params["repo"])
+            if (repo / ".git").exists() and origin_url(repo):
+                fk = ("fetched", str(repo))
+                if fk not in ctx._pr_cache:
+                    ctx._pr_cache[fk] = fetch_prune(repo)
+                pr_heads(ctx, repo, it.params["branch"])
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda i: _safe(_warm, i), brs))
     fs_first: dict[str, int | None] = {}
     fs_last: dict[str, int | None] = {}
     removed = 0
