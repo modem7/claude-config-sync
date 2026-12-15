@@ -1,0 +1,31 @@
+_extends: .github
+# https://github.com/apps/settings
+# https://github.com/repository-settings/app
+
+repository:
+  #name: claude-config-sync
+  description: Sync tool for Claude Code global config (CLAUDE.md, settings, skills) across machines
+  homepage: https://modem7.com
+  topics: anthropic, claude, claude-code, cli, config-sync, cross-platform, developer-tools, dotfiles, python, sync
+
+  private: false
+  has_issues: true
+  has_wiki: false
+  has_downloads: true
+  has_projects: false
+  has_discussions: false
+
+  default_branch: master
+
+  allow_squash_merge: true
+  allow_rebase_merge: true
+  allow_merge_commit: true
+
+  # Auto-delete head branches after merge
+  delete_branch_on_merge: true
+
+  # Always suggest updating PR branches that are behind base
+  allow_update_branch: true
+
+  enable_automated_security_fixes: true
+  enable_vulnerability_alerts: true
