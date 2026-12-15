@@ -70,3 +70,6 @@ __pycache__/
 
 # claude-sync's in-flight temp files (left only by a killed run)
 *.claude-sync-tmp
+
+# desloppify
+.desloppify/
