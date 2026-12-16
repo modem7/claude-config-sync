@@ -724,6 +724,7 @@ def _docker_rules(env: Env):
     env.rules("docker", [
         {"match": "info", "out": "29.0.0\n"},
         {"match": "system df -v", "out": json.dumps(df) + "\n"},
+        {"match": "image ls", "out": ""},
         {"match": "ps -a --no-trunc", "out": json.dumps(
             {"ID": "c1", "Names": "webapp", "Image": "web:2", "State": "running",
              "CreatedAt": "2020-01-01 00:00:00 +0000 UTC"}) + "\n"},
@@ -1180,6 +1181,7 @@ def test_system_prune_is_kept_when_the_keep_list_names_an_object(env, capsys, en
 
 @pytest.mark.parametrize("rule", [{"match": "info", "out": "20.10.24\n"},
                                   {"match": "system df -v", "rc": 1},
+                                  {"match": "image ls", "rc": 1},
                                   {"match": "ps -a --no-trunc", "rc": 1},
                                   {"match": "inspect --format {{.Id}}", "rc": 1}])
 def test_system_prune_is_kept_when_unsafe(env, capsys, rule):
@@ -1202,6 +1204,19 @@ def test_system_prune_refuses_changes_since_the_scan(env, capsys, rule, why):
     code, out, _ = env.apply(capsys, "--ids", item["id"], "--yes")
     assert code == 1 and why in out
     assert not any(c.startswith("system prune") for c in env.calls("docker"))
+
+
+def test_system_prune_is_kept_for_a_second_tag(env, capsys):
+    _docker_rules(env)
+    rows = [{"ID": "sha256:aaa", "Repository": "app", "Tag": t} for t in ("1", "stable")]
+    env.rules("docker", [{"match": "image ls", "out": "".join(json.dumps(r) + "\n" for r in rows)}]
+              + json.loads((env.fake / "docker.json").read_text()))
+    keep = env.home / ".config" / "claude-cleanup" / "keep"
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    keep.write_text("image:app:stable\n")
+    _, _, plan = env.scan(capsys, "--only", "docker")
+    item = next(i for i in plan["items"] if i["title"] == "docker system prune -af --volumes")
+    assert item["mark"] == "keep"
 
 
 def test_snap_check_uses_the_command_not_the_labels(env, monkeypatch):

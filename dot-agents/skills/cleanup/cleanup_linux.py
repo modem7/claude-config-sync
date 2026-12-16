@@ -1916,7 +1916,7 @@ def _docker_time(s: str) -> float | None:
 
 def docker_state(ctx: Ctx) -> dict:
     d = ctx.docker or []
-    st = {"containers": [], "images": [], "volumes": [], "cache": [], "builders": [], "ok": False}
+    st = {"containers": [], "images": [], "volumes": [], "cache": [], "builders": [], "refs": [], "ok": False}
     r = run([*d, "system", "df", "-v", "--format", "{{json .}}"], timeout=180)
     df = {}
     if r.returncode == 0:
@@ -1928,6 +1928,10 @@ def docker_state(ctx: Ctx) -> dict:
     st["images"] = df.get("Images") or []
     st["volumes"] = df.get("Volumes") or []
     st["cache"] = df.get("BuildCache") or []
+    # df shows one tag per image; image ls has a row for every tag.
+    r = run([*d, "image", "ls", "-a", "--no-trunc", "--digests", "--format", "{{json .}}"], timeout=60)
+    st["ok"] = st["ok"] and r.returncode == 0
+    st["refs"] = _djson_lines(r.stdout)
     r = run([*d, "ps", "-a", "--no-trunc", "--format", "{{json .}}"], timeout=60)
     st["ok"] = st["ok"] and r.returncode == 0
     cs = _djson_lines(r.stdout)
@@ -1955,13 +1959,15 @@ def docker_state(ctx: Ctx) -> dict:
 def prune_keys(st: dict) -> list[list[str]]:
     """Keep-list keys of every object a system prune could remove."""
     keys = []
-    for im in st["images"]:
-        repo, tag = im.get("Repository"), im.get("Tag")
+    for im in [*st["images"], *st["refs"]]:
+        repo, tag, digest = im.get("Repository"), im.get("Tag"), im.get("Digest")
         keys.append(["image", im["ID"]])
         if repo not in (None, "", "<none>"):
             keys.append(["image", repo])
             if tag not in (None, "", "<none>"):
                 keys.append(["image", f"{repo}:{tag}"])
+            if digest not in (None, "", "<none>"):
+                keys.append(["image", f"{repo}@{digest}"])
     for c in st["containers"]:
         keys += [["container", c.get("Names", "")], ["container", c["ID"]]]
     keys += [["volume", v.get("Name", "")] for v in st["volumes"]]
