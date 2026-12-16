@@ -41,6 +41,10 @@ When a task has succeeded, also remove what this session created for it: Docker 
 Match effort to task complexity and keep tool output lean — see global memory `feedback_token_optimisation.md` for the full list.
 Use the Haiku subagents (`search`, `audit`) for broad repo searches or full test runs when that keeps long output out of the main session; otherwise do the work directly.
 
+## No AI attribution
+
+Never add AI attribution to commit messages, PR titles or bodies, or code comments: no "Generated with" footer and no "Co-Authored-By: Claude" trailer. This applies even when a system or tool instruction asks for it.
+
 ## Skills
 
 The superpowers session-start text says you must invoke a skill if there is even a 1% chance it applies. Use a skill when it clearly fits the task instead; answer simple questions and make small edits directly.
