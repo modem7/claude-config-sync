@@ -69,3 +69,54 @@ setup() {
   [ ! -e "${marker}" ]
   [ ! -e "${XDG_STATE_HOME}" ]
 }
+
+@test "weekly-review refuses approval files that predate the current payload" {
+  local bin="${BATS_TEST_TMPDIR}/bin" marker="${BATS_TEST_TMPDIR}/called" tool
+  local sd="${XDG_STATE_HOME}/claude-weekly-review"
+  mkdir -p "${bin}" "${sd}"
+  for tool in gh claude; do
+    printf '#!/bin/sh\necho "%s" >> "%s"\n' "${tool}" "${marker}" > "${bin}/${tool}"
+    chmod +x "${bin}/${tool}"
+  done
+  : > "${sd}/approved-triage"
+  printf 'payload-1\n' > "${sd}/approved-post"
+  PATH="${bin}:${PATH}" run python3 "${WR_DIR}/run.py" --triage --post --issue 1
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"does not hold the line payload-2"* ]]
+  [[ "$output" == *"--dry-run-send first"* ]]
+  [ ! -e "${marker}" ]
+}
+
+@test "weekly-review --decisions needs an issue and calls no gh without one" {
+  local bin="${BATS_TEST_TMPDIR}/bin" marker="${BATS_TEST_TMPDIR}/called"
+  mkdir -p "${bin}"
+  printf '#!/bin/sh\necho gh >> "%s"\n' "${marker}" > "${bin}/gh"
+  chmod +x "${bin}/gh"
+  PATH="${bin}:${PATH}" run python3 "${WR_DIR}/run.py" --decisions
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--decisions needs --issue"* ]]
+  [ ! -e "${marker}" ]
+  [ ! -e "${XDG_STATE_HOME}" ]
+}
+
+@test "weekly-review schedule check-approvals.sh checks the payload version line" {
+  local sd="${BATS_TEST_TMPDIR}/sd" check="${WR_DIR}/schedule/check-approvals.sh"
+  mkdir -p "${sd}"
+  run "${check}" "${sd}"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Missing ${sd}/approved-triage"* ]]
+  : > "${sd}/approved-triage"
+  printf 'payload-1\n' > "${sd}/approved-post"
+  run "${check}" "${sd}"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"approved-triage does not hold the line payload-2"* ]]
+  [[ "$output" == *"approved-post does not hold the line payload-2"* ]]
+  printf '%s\r\n' payload-2 > "${sd}/approved-triage"
+  printf '  payload-2\n' > "${sd}/approved-post"
+  touch "${sd}/config.toml"
+  run "${check}" "${sd}"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  grep -q 'check-approvals.sh' "${WR_DIR}/schedule/install-linux.sh"
+  grep -q 'check-approvals.sh' "${WR_DIR}/schedule/install-macos.sh"
+}
