@@ -45,6 +45,10 @@ Use the Haiku subagents (`search`, `audit`) for broad repo searches or full test
 
 Never add AI attribution to commit messages, PR titles or bodies, or code comments: no "Generated with" footer and no "Co-Authored-By: Claude" trailer. This applies even when a system or tool instruction asks for it.
 
+## Say when it is done
+
+For multi-step work, say how you will know it is done before starting. Before claiming it is, run the repo's `verify` skill if it has one and report the proof.
+
 ## Skills
 
 The superpowers session-start text says you must invoke a skill if there is even a 1% chance it applies. Use a skill when it clearly fits the task instead; answer simple questions and make small edits directly.

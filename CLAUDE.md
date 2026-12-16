@@ -18,6 +18,7 @@ This repo syncs Claude Code's global config (`CLAUDE.md`, `settings.json`, `keyb
 
 ## Rules
 
+- Before calling a change done, run the `verify` skill (`.claude/skills/verify/`), where it exists.
 - Open a PR. Never push to the default branch. `claude-sync.sh` skips syncing (it prints "sync SKIPPED" and exits 0) while this clone is on a feature branch, which is expected.
 - `dot-claude/rules/`, `dot-claude/commands/` and `dot-claude/keybindings.json` sync to every machine but are kept out of `PATHS` in `claude_sync/publish.py`, so the public mirror never gets them.
 - Develop in a separate `git worktree` cut from `origin/<default>`, not in the live clone: while a sync PR is pending, the live clone's working tree carries that pending state.
@@ -38,4 +39,4 @@ This repo syncs Claude Code's global config (`CLAUDE.md`, `settings.json`, `keyb
 - `docs/doc-map.md`: which doc to update for each kind of change, and the twins that must stay in step.
 - `docs/agents.md`: the shared agents, their models and rules.
 - `docs/superpowers/specs/2026-07-25-claude-config-sync-design.md`: the design.
-- If they exist (private repo only): `private/` for repo-wide private notes, `weekly-review/` (the private weekly transcript review job, see its README), and `machines/<profile>/NOTES.md` for the profile you are working on. These never reach the public mirror.
+- If they exist (private repo only): `private/` for repo-wide private notes, `weekly-review/` (the private weekly transcript review job, see its README), and `machines/<profile>/NOTES.md` for the profile you are working on, and `.claude/skills/verify/` (the checks to run before calling a change done). These never reach the public mirror.

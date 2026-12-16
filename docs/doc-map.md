@@ -21,6 +21,7 @@ Which doc to update for each kind of change. Read it before opening a PR, then r
 | `machines/<profile>/NOTES.md` | Private notes for one machine profile. Never published. |
 | `private/` | Repo-wide private notes. Never published. |
 | `weekly-review/README.md` | Private weekly review job. Never published. |
+| `.claude/skills/verify/SKILL.md` | The checks to run before a change is called done. Never published. |
 
 ## Change to docs
 
@@ -50,6 +51,7 @@ Which doc to update for each kind of change. Read it before opening a PR, then r
 | Change the set-back deletion (`pr.withdraw_tip`, `pr.withdraw_remote_branch`, `gitflow._note_withdrawal`) | `docs/risks.md` row 59 and Known gaps, runbook "Share a machine's changes" and "See what a sync would do", the "How a change travels" bullet in both READMEs, `CLAUDE.md` "How it works", `USAGE` in `claude_sync/cli.py`, `docs/python-port.md`, `tests/py/test_pr.py`. |
 | Change plugins or `settings.json` | The plugin list in `README.public.md`. |
 | Change the weekly review job (`weekly-review/`) | `weekly-review/README.md` (flags, env vars, config keys, approval files and the payload version; `schedule/README.md` for scheduling), the `weekly-review/` rows in `docs/risks.md` when a model call, post or guard changes, and the tests under `weekly-review/tests/`. When what leaves the machine changes (prompt contents, comment contents), bump `PAYLOAD_VERSION` in `weekly-review/cli.py` and update the README's approval commands and "What leaves the machine". |
+| Change a test command, a CI check or the definition of done | `.claude/skills/verify/SKILL.md` the CI sentence and shellcheck list in `CLAUDE.md`, `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md`. |
 | Add, move or remove a doc | This map, and "Read first" in `CLAUDE.md` if Claude should read it. |
 
 ## Twins that must stay in step

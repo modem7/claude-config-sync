@@ -12,7 +12,11 @@ Desktop.ini
 # ========================
 # Claude
 # ========================
-.claude/
+**/.claude/
+# Project skills at the repo root are shared through git.
+!/.claude/
+/.claude/*
+!/.claude/skills/
 
 # ========================
 # Editor / IDE
