@@ -740,8 +740,8 @@ def test_docker_scan_marks_and_buildx_volume_guard(env, capsys):
     _docker_rules(env)
     _, _, plan = env.scan(capsys, "--only", "docker")
     by = {i["title"]: i for i in plan["items"]}
-    assert by["image app:1"]["mark"] == "ask"
-    assert not any("web:2" in t and t.startswith("image") for t in by)  # used by a running container
+    assert by["docker system prune -af --volumes"]["mark"] == "ask"
+    assert not any(t.startswith("image ") for t in by)
     assert by["volume buildx_buildkit_b10_state"]["mark"] == "keep"
     assert by["volume orphan"]["mark"] == "ask"
     assert by["volume db"]["mark"] == "keep"
@@ -1067,13 +1067,13 @@ def test_category_skips_items_with_warnings(env, capsys):
     next(r for r in rules if r["match"] == "system df -v")["out"] = json.dumps(df) + "\n"
     env.rules("docker", rules)
     _, _, plan = env.scan(capsys, "--only", "docker")
-    img = next(i for i in plan["items"] if i["title"] == "image app:1")
-    assert img["warnings"]
+    item = next(i for i in plan["items"] if i["title"] == "docker system prune -af --volumes")
+    assert item["warnings"]
     code, out, _ = env.apply(capsys, "--category", "docker")
-    assert "Skipped 1 item(s) with warnings" in out and img["id"] in out
-    assert f"[{img['id']}]" not in out
-    code, out, _ = env.apply(capsys, "--ids", img["id"])
-    assert f"[{img['id']}]" in out
+    assert "Skipped 1 item(s) with warnings" in out and item["id"] in out
+    assert f"[{item['id']}]" not in out
+    code, out, _ = env.apply(capsys, "--ids", item["id"])
+    assert f"[{item['id']}]" in out
 
 
 # ------------------------------------------- remote branches, AI worktrees
@@ -1152,25 +1152,56 @@ def test_ai_session_worktrees_are_ask_and_skipped_by_category(env, capsys):
     assert "Skipped" in out and it["id"] in out and wt.exists()
 
 
-# ----------------------------------------------- image tags, snap command
+# -------------------------------------------- system prune, snap command
 
-def test_image_refused_when_tag_points_elsewhere(env, capsys):
+def test_system_prune_runs_and_warns_about_stopped_containers(env, capsys):
+    _docker_rules(env)
+    rules = json.loads((env.fake / "docker.json").read_text())
+    env.rules("docker", [{"match": "inspect --format {{.Id}}", "out": "c1|sha256:bbb|false|2020\n"},
+                         {"match": "system prune", "out": ""}] + rules)
+    _, _, plan = env.scan(capsys, "--only", "docker")
+    item = next(i for i in plan["items"] if i["title"] == "docker system prune -af --volumes")
+    assert any("webapp" in w for w in item["warnings"])
+    code, out, _ = env.apply(capsys, "--ids", item["id"], "--yes")
+    assert code == 0, out
+    assert "system prune -af --volumes" in env.calls("docker")
+
+
+@pytest.mark.parametrize("entry", ["image:app:1", "image:app", "container:webapp", "volume:db"])
+def test_system_prune_is_kept_when_the_keep_list_names_an_object(env, capsys, entry):
+    _docker_rules(env)
+    keep = env.home / ".config" / "claude-cleanup" / "keep"
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    keep.write_text(entry + "\n")
+    _, _, plan = env.scan(capsys, "--only", "docker")
+    item = next(i for i in plan["items"] if i["title"] == "docker system prune -af --volumes")
+    assert item["mark"] == "keep"
+
+
+@pytest.mark.parametrize("rule", [{"match": "info", "out": "20.10.24\n"},
+                                  {"match": "system df -v", "rc": 1},
+                                  {"match": "ps -a --no-trunc", "rc": 1},
+                                  {"match": "inspect --format {{.Id}}", "rc": 1}])
+def test_system_prune_is_kept_when_unsafe(env, capsys, rule):
+    _docker_rules(env)
+    env.rules("docker", [rule] + json.loads((env.fake / "docker.json").read_text()))
+    _, _, plan = env.scan(capsys, "--only", "docker")
+    item = next(i for i in plan["items"] if i["title"] == "docker system prune -af --volumes")
+    assert item["mark"] == "keep"
+
+
+@pytest.mark.parametrize("rule, why", [
+    ({"match": "inspect --format {{.Id}}", "out": "c1|sha256:bbb|false|2020\n"}, "stopped since"),
+    ({"match": "ps -a --no-trunc", "out": '{"ID": "c1", "Names": "other"}\n'}, "new container"),
+    ({"match": "system df -v", "rc": 1}, "cannot list")])
+def test_system_prune_refuses_changes_since_the_scan(env, capsys, rule, why):
     _docker_rules(env)
     _, _, plan = env.scan(capsys, "--only", "docker")
-    img = next(i for i in plan["items"] if i["title"] == "image app:1")
-    rules = json.loads((env.fake / "docker.json").read_text())
-    base = [{"match": "image inspect sha256:aaa", "out": "[]"},
-            {"match": "ps --no-trunc", "out": ""}]
-    env.rules("docker", base + [{"match": "image inspect --format {{.Id}} app:1", "out": "sha256:new\n"}]
-              + rules)
-    code, out, _ = env.apply(capsys, "--ids", img["id"], "--yes")
-    assert code == 1 and "points at another image" in out
-    assert not any(c.startswith("image rm") for c in env.calls("docker"))
-    env.rules("docker", base + [{"match": "image inspect --format {{.Id}} app:1", "out": "sha256:aaa\n"}]
-              + rules)
-    code, out, _ = env.apply(capsys, "--ids", img["id"], "--yes")
-    assert code == 0, out
-    assert "image rm app:1" in env.calls("docker")
+    item = next(i for i in plan["items"] if i["title"] == "docker system prune -af --volumes")
+    env.rules("docker", [rule] + json.loads((env.fake / "docker.json").read_text()))
+    code, out, _ = env.apply(capsys, "--ids", item["id"], "--yes")
+    assert code == 1 and why in out
+    assert not any(c.startswith("system prune") for c in env.calls("docker"))
 
 
 def test_snap_check_uses_the_command_not_the_labels(env, monkeypatch):

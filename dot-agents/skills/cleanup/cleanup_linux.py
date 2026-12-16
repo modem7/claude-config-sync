@@ -47,7 +47,7 @@ MIB = 1024 * 1024
 # name: (item by item only, title). Listed in apply and display order.
 CATEGORIES: dict[str, tuple[bool, str]] = {
     "docker-containers": (True, "Docker containers"),
-    "docker": (False, "Docker images, build cache and networks"),
+    "docker": (False, "Docker system prune and buildx cache"),
     "docker-builders": (True, "Docker buildx builders"),
     "docker-volumes": (True, "Docker volumes"),
     "pkg-cache": (False, "Package and tool caches"),
@@ -1916,7 +1916,7 @@ def _docker_time(s: str) -> float | None:
 
 def docker_state(ctx: Ctx) -> dict:
     d = ctx.docker or []
-    st = {"containers": [], "images": [], "volumes": [], "cache": [], "builders": []}
+    st = {"containers": [], "images": [], "volumes": [], "cache": [], "builders": [], "ok": False}
     r = run([*d, "system", "df", "-v", "--format", "{{json .}}"], timeout=180)
     df = {}
     if r.returncode == 0:
@@ -1924,10 +1924,13 @@ def docker_state(ctx: Ctx) -> dict:
             df = json.loads(r.stdout.strip().splitlines()[0])
         except (ValueError, IndexError):
             df = {}
+    st["ok"] = bool(df)
     st["images"] = df.get("Images") or []
     st["volumes"] = df.get("Volumes") or []
     st["cache"] = df.get("BuildCache") or []
-    cs = _djson_lines(run([*d, "ps", "-a", "--no-trunc", "--format", "{{json .}}"], timeout=60).stdout)
+    r = run([*d, "ps", "-a", "--no-trunc", "--format", "{{json .}}"], timeout=60)
+    st["ok"] = st["ok"] and r.returncode == 0
+    cs = _djson_lines(r.stdout)
     if cs:
         r = run([*d, "inspect", "--format", "{{.Id}}|{{.Image}}|{{.State.Running}}|{{.Created}}",
                  *[c["ID"] for c in cs]], timeout=60)
@@ -1936,6 +1939,7 @@ def docker_state(ctx: Ctx) -> dict:
             parts = line.split("|")
             if len(parts) == 4:
                 info[parts[0]] = parts
+        st["ok"] = st["ok"] and all(c["ID"] in info for c in cs)
         for c in cs:
             i = info.get(c["ID"])
             c["ImageID"] = i[1] if i else ""
@@ -1948,6 +1952,53 @@ def docker_state(ctx: Ctx) -> dict:
     return st
 
 
+def prune_keys(st: dict) -> list[list[str]]:
+    """Keep-list keys of every object a system prune could remove."""
+    keys = []
+    for im in st["images"]:
+        repo, tag = im.get("Repository"), im.get("Tag")
+        keys.append(["image", im["ID"]])
+        if repo not in (None, "", "<none>"):
+            keys.append(["image", repo])
+            if tag not in (None, "", "<none>"):
+                keys.append(["image", f"{repo}:{tag}"])
+    for c in st["containers"]:
+        keys += [["container", c.get("Names", "")], ["container", c["ID"]]]
+    keys += [["volume", v.get("Name", "")] for v in st["volumes"]]
+    return keys
+
+
+def stopped_containers(st: dict) -> list[str]:
+    return [c.get("Names", "") for c in st["containers"] if not c.get("Running")]
+
+
+def prune_blocker(ctx: Ctx, st: dict) -> str | None:
+    """Why a system prune is unsafe on this machine right now."""
+    r = run([*(ctx.docker or ["docker"]), "info", "--format", "{{.ServerVersion}}"], timeout=30)
+    major = r.stdout.strip().split(".")[0]
+    if r.returncode != 0 or not major.isdigit() or int(major) < 23:
+        return "needs Docker Engine 23 or later: older ones also delete named volumes"
+    if not st["ok"]:
+        return "cannot list every Docker object, so the keep list cannot be checked"
+    return None
+
+
+def prune_refusal(ctx: Ctx, params: dict) -> str | None:
+    """Re-check a system prune at apply time."""
+    st = docker_state(ctx)
+    if (why := prune_blocker(ctx, st)):
+        return why
+    planned = {tuple(k) for k in params.get("keep_keys", [])}
+    for kind, value in prune_keys(st):
+        if (hit := ctx.keep.match(kind, value)):
+            return f"in keep list ({hit})"
+        if (kind, value) not in planned:
+            return f"new {kind} since the scan; rescan"
+    if set(stopped_containers(st)) - set(params.get("stopped", [])):
+        return "a container stopped since the scan; rescan"
+    return None
+
+
 def scan_docker(ctx: Ctx) -> None:
     if not shutil.which("docker"):
         ctx.notes.append("docker: not installed")
@@ -1957,7 +2008,6 @@ def scan_docker(ctx: Ctx) -> None:
         return
     st = docker_state(ctx)
     running_imgs = {c["ImageID"] for c in st["containers"] if c.get("Running")}
-    stopped_imgs = {c["ImageID"] for c in st["containers"] if not c.get("Running")}
     # Containers
     for c in st["containers"]:
         name = c.get("Names", "")
@@ -1975,50 +2025,27 @@ def scan_docker(ctx: Ctx) -> None:
                      params={"id": c["ID"], "running": bool(c.get("Running")),
                              "keep_keys": [["container", name], ["container", c["ID"]]]},
                      recover="recreate it from its compose file or run command"))
-    # Images
-    seen: dict[str, dict] = {}
+    # Images, build cache and networks: one system prune
+    size = 0
     for im in st["images"]:
-        e = seen.setdefault(im["ID"], {"refs": [], "im": im})
-        if im.get("Repository") not in (None, "", "<none>") and im.get("Tag") not in (None, "", "<none>"):
-            e["refs"].append(f"{im['Repository']}:{im['Tag']}")
-    dangling_size = 0
-    for iid, e in seen.items():
-        im = e["im"]
-        size = parse_size(im.get("UniqueSize") or im.get("Size") or "0")
-        created = _docker_time(im.get("CreatedAt", ""))
-        recent = bool(created and ctx.now - created < RECENT)
-        if iid in running_imgs:
-            continue
-        if not e["refs"]:
-            if iid not in stopped_imgs and not recent:
-                dangling_size += size
-            continue
-        warns = []
-        if recent:
-            warns.append("built or pulled in the last few hours (another session?)")
-        if iid in stopped_imgs:
-            warns.append("used by a stopped container; remove that container first")
-        ctx.add(Item(mkid("docker", f"image:{iid}"), "docker", "ask",
-                     f"image {', '.join(e['refs'][:2])[:60]}", size=size,
-                     age_days=(ctx.now - created) / DAY if created else None,
-                     reason="not used by any running container", warnings=warns,
-                     kind="docker-image",
-                     params={"id": iid, "refs": e["refs"],
-                             "keep_keys": [["image", r] for r in e["refs"]] + [["image", iid]]},
-                     recover="docker pull " + e["refs"][0] + " (or rebuild it)"))
-    if dangling_size:
-        ctx.add(Item(mkid("docker", "dangling"), "docker", "safe",
-                     "dangling images older than 6 hours", size=dangling_size,
-                     reason="untagged and unused", kind="cmd",
-                     params={"argv": ["image", "prune", "-f", "--filter", "until=6h"],
-                             "docker": True}, recover="rebuild"))
-    cache = sum(parse_size(c.get("Size", "0")) for c in st["cache"] if not c.get("InUse"))
-    if cache:
-        ctx.add(Item(mkid("docker", "builder-cache"), "docker", "ask",
-                     "build cache of the default builder (unused 6h+)", size=cache,
-                     reason="next builds are slower until it refills", kind="cmd",
-                     params={"argv": ["builder", "prune", "-f", "--filter", "until=6h"],
-                             "docker": True}, recover="refills on the next build"))
+        if im["ID"] not in running_imgs:
+            size += parse_size(im.get("UniqueSize") or im.get("Size") or "0")
+    size += sum(parse_size(c.get("Size", "0")) for c in st["cache"] if not c.get("InUse"))
+    stopped = stopped_containers(st)
+    blocker = prune_blocker(ctx, st)
+    warns = []
+    if stopped:
+        warns.append(f"deletes {len(stopped)} stopped container(s): {', '.join(stopped)[:80]}")
+    if any((t := _docker_time(x.get("CreatedAt", ""))) and ctx.now - t < RECENT
+           for x in [*st["containers"], *st["images"]]):
+        warns.append("containers or images from the last few hours (another session?)")
+    ctx.add(Item(mkid("docker", "system-prune"), "docker", "keep" if blocker else "ask",
+                 "docker system prune -af --volumes", size=size,
+                 reason=blocker or "stopped containers, unused images, networks, build cache, anonymous volumes",
+                 warnings=warns, kind="cmd",
+                 params={"argv": ["system", "prune", "-af", "--volumes"], "docker": True,
+                         "keep_keys": prune_keys(st), "stopped": stopped},
+                 recover="pull or rebuild images; containers and volume data are gone"))
     vols = {v.get("Name", ""): v for v in st["volumes"]}
     for b in st["builders"]:
         name, driver = b.get("Name", ""), b.get("Driver", "")
@@ -2050,18 +2077,6 @@ def scan_docker(ctx: Ctx) -> None:
                      reason=reason, warnings=["may hold data that cannot be recreated"] if mark == "ask" else [],
                      kind="docker-volume", params={"name": n, "keep_keys": [["volume", n]]},
                      recover="none: the data is gone"))
-    nets = _djson_lines(run([*ctx.docker, "network", "ls", "--filter", "type=custom",
-                             "--format", "{{json .}}"], timeout=60).stdout)
-    if nets:
-        r = run([*ctx.docker, "network", "inspect", "--format", "{{len .Containers}}",
-                 *[n["ID"] for n in nets]], timeout=60)
-        unused = [x for x in r.stdout.split() if x == "0"]
-        if unused:
-            ctx.add(Item(mkid("docker", "networks"), "docker", "safe",
-                         f"unused custom networks ({len(unused)}, older than 6h)",
-                         reason="no container attached", kind="cmd",
-                         params={"argv": ["network", "prune", "-f", "--filter", "until=6h"],
-                                 "docker": True}, recover="docker network create NAME"))
 
 
 def download_dir(ctx: Ctx) -> Path:
@@ -2717,10 +2732,8 @@ CMD_ALLOW: list[tuple[bool, bool, list[str]]] = [
     (True, False, ["apt-get", "clean"]),
     (True, False, ["apt-get", "autoremove", "--purge", "-y"]),
     (True, False, ["snap", "remove", _NAME, r"--revision=\d+"]),
-    (False, True, ["image", "prune", "-f", "--filter", "until=6h"]),
-    (False, True, ["builder", "prune", "-f", "--filter", "until=6h"]),
+    (False, True, ["system", "prune", "-af", "--volumes"]),
     (False, True, ["buildx", "prune", "-f", "--builder", _NAME, "--filter", "until=6h"]),
-    (False, True, ["network", "prune", "-f", "--filter", "until=6h"]),
 ]
 
 
@@ -2761,6 +2774,8 @@ def v_cmd(ctx: Ctx, it: Item) -> str | None:
         hit = ctx.keep.match(kind, value)
         if hit:
             return f"in keep list ({hit})"
+    if p.get("docker") and p["argv"][:2] == ["system", "prune"]:
+        return prune_refusal(ctx, p)
     check = p.get("check")
     if check == "apt-autoremove":
         now = apt_autoremove_list()
@@ -2991,47 +3006,6 @@ def x_container(ctx: Ctx, it: Item) -> tuple[int, str | None]:
     return it.size, None if r.returncode == 0 else last_line(r.stderr)
 
 
-def v_image(ctx: Ctx, it: Item) -> str | None:
-    if not safe_name(it.params.get("id")) or not all(safe_name(r) for r in it.params.get("refs", [])):
-        return "bad image name in the plan"
-    if not ctx.docker:
-        return "docker is not reachable"
-    if (hit := _keep_hit(ctx, it)):
-        return hit
-    if _dk(ctx, "image", "inspect", it.params["id"]).returncode != 0:
-        return "image is gone"
-    for ref in it.params.get("refs", []):
-        if (why := _ref_moved(ctx, ref, it.params["id"])):
-            return why
-    ps = _djson_lines(_dk(ctx, "ps", "--no-trunc", "--format", "{{json .}}").stdout)
-    if ps:
-        r = _dk(ctx, "inspect", "--format", "{{.Image}}", *[c["ID"] for c in ps])
-        if it.params["id"] in r.stdout.split():
-            return "now used by a running container"
-    return None
-
-
-def _ref_moved(ctx: Ctx, ref: str, image_id: str) -> str | None:
-    """Refusal when a tag no longer points at the scanned image (rebuilt?)."""
-    r = _dk(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
-    if r.returncode != 0:
-        return f"tag {ref} is gone"
-    if r.stdout.strip() != image_id:
-        return f"tag {ref} now points at another image (rebuilt since the scan?)"
-    return None
-
-
-def x_image(ctx: Ctx, it: Item) -> tuple[int, str | None]:
-    refs = it.params["refs"] or [it.params["id"]]
-    for ref in refs:
-        if ref != it.params["id"] and (why := _ref_moved(ctx, ref, it.params["id"])):
-            return 0, why
-        r = _dk(ctx, "image", "rm", ref)
-        if r.returncode != 0:
-            return 0, last_line(r.stderr)
-    return it.size, None
-
-
 def v_volume(ctx: Ctx, it: Item) -> str | None:
     n = it.params["name"]
     if not safe_name(n):
@@ -3075,7 +3049,6 @@ def d_docker(ctx: Ctx, it: Item) -> list[str]:
     p = it.params
     return {"docker-container": ([f"run: {d} stop {p.get('id', '')[:12]}"] if p.get("running") else [])
             + [f"run: {d} rm {p.get('id', '')[:12]}"],
-            "docker-image": [f"run: {d} image rm {r}" for r in (p.get("refs") or [p.get("id", "")])],
             "docker-volume": [f"run: {d} volume rm {p.get('name')}"],
             "docker-builder": [f"run: {d} buildx rm {p.get('name')}"]}[it.kind]
 
@@ -3197,7 +3170,6 @@ KINDS = {
                                         f"refs/heads/{i.params['branch']}:{i.params['sha'][:12]} origin "
                                         f":refs/heads/{i.params['branch']}"]),
     "docker-container": (v_container, x_container, d_docker),
-    "docker-image": (v_image, x_image, d_docker),
     "docker-volume": (v_volume, x_volume, d_docker),
     "docker-builder": (v_builder, x_builder, d_docker),
     "gh-artifact": (v_gh_artifact, x_gh_artifact,

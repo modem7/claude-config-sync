@@ -58,11 +58,11 @@ Never delete a candidate with `rm`, `docker`, `git` or `gh` directly: only `appl
 | Category | Select by | Covers |
 |---|---|---|
 | `pkg-cache` | category or id | Package and tool caches, `~/.cache` |
-| `docker` | category or id | Unused images, build cache, networks |
+| `docker` | category or id | `docker system prune -af --volumes`, plus buildx cache |
 | `old-versions` | category or id | Old CLI, VS Code server and toolchain versions |
 | `system` | category or id | Journal, apt cache and lists, rotated logs |
 | `git-worktrees`, `git-branches` | category or id | Merged, clean and pushed |
-| `docker-containers`, `docker-builders`, `docker-volumes` | id only | Only what the user names |
+| `docker-containers`, `docker-builders`, `docker-volumes` | id only | Only what the user names (the `docker` prune also removes stopped containers and anonymous volumes) |
 | `remote-branches` | id only | Merged branches, only in repos the `gh` login owns; bot branches are kept |
 | `artifacts`, `scratch` | id only | Build output in idle projects, scratch folders |
 | `downloads`, `archives`, `ai-logs` | id only | Old files |
@@ -74,6 +74,7 @@ Never delete a candidate with `rm`, `docker`, `git` or `gh` directly: only `appl
 
 ## Things to tell the user
 
+- The Docker prune deletes every stopped container, every image no container uses (however new), unused networks, build cache and anonymous volumes. Named volumes stay (the item is `keep` below Docker Engine 23, which would delete them, or when Docker cannot be fully listed). `apply` lists Docker again and refuses if anything is new or newly stopped since the scan: rescan. It cannot skip single objects, so one keep-list match on an image, container or volume marks the whole item `keep`.
 - `/tmp` on tmpfs frees memory, not disk.
 - Without `sudo`, system folders are undercounted and `system` items are skipped.
 - A stale clone with ignored or secret-looking files (`.env`, local databases, recovery codes) is `keep`. If the user wants it gone, name the files first, then pass `--allow-ignored ID` to both `scan` and `apply`.

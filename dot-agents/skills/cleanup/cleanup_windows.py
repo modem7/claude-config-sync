@@ -82,7 +82,7 @@ DOWNLOADS_GUID = "{374DE290-123F-4565-9164-39C4925E467B}"
 # wsl is last, so a compaction runs after Docker has pruned.
 CATEGORIES: dict[str, tuple[bool, str]] = {
     "docker-containers": (True, "Docker containers"),
-    "docker": (False, "Docker images, build cache and networks"),
+    "docker": (False, "Docker system prune and buildx cache"),
     "docker-builders": (True, "Docker buildx builders"),
     "docker-volumes": (True, "Docker volumes"),
     "pkg-cache": (False, "Package and tool caches"),
@@ -1406,10 +1406,8 @@ CMD_ALLOW: list[tuple[bool, bool, list[str]]] = [
     (False, False, ["dotnet", "nuget", "locals", "all", "--clear"]),
     (False, False, ["rustup", "toolchain", "uninstall", _NAME]),
     (True, False, ["dism", "/Online", "/Cleanup-Image", "/StartComponentCleanup"]),
-    (False, True, ["image", "prune", "-f", "--filter", "until=6h"]),
-    (False, True, ["builder", "prune", "-f", "--filter", "until=6h"]),
+    (False, True, ["system", "prune", "-af", "--volumes"]),
     (False, True, ["buildx", "prune", "-f", "--builder", _NAME, "--filter", "until=6h"]),
-    (False, True, ["network", "prune", "-f", "--filter", "until=6h"]),
 ]
 
 
@@ -1442,6 +1440,8 @@ def v_cmd(ctx: Ctx, it) -> str | None:
         return NEEDS_ADMIN
     if (hit := core._keep_hit(ctx, it)):
         return hit
+    if p.get("docker") and p["argv"][:2] == ["system", "prune"]:
+        return core.prune_refusal(ctx, p)
     if p.get("check") == "old-version":
         for c in core.version_candidates(ctx, p["tool"]):
             if c["key"] == p["key"]:
