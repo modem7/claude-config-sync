@@ -257,9 +257,18 @@ def test_live_matches_commit_sees_an_mcp_edit(world, monkeypatch):
     assert gitflow.live_matches_commit(ctx, sha, memory) is True
 
 
-def test_moved_clone_with_an_mcp_edit_refuses_instead_of_overwriting(world):
+def test_moved_clone_with_an_mcp_edit_merges_server_by_server(world):
     a = _converged(world)
-    world.commit_on_origin({"dot-claude/CLAUDE.md": b"# newer shared\n"}, "newer")
+    world.commit_on_origin(
+        {
+            "dot-claude/CLAUDE.md": b"# newer shared\n",
+            # Hand-formatted: the merge compares parsed JSON, not bytes.
+            mcpsync.REPO_FILE: json.dumps(
+                {"mcpServers": {"shared": SHARED, "good": GOOD, "other": QUIET}}, indent=4
+            ).encode(),
+        },
+        "newer",
+    )
     ctx = a.ctx()
     with ExitStack() as stack:  # integrate without apply: the clone moved
         gitflow.begin_sync(ctx, stack)
@@ -268,9 +277,12 @@ def test_moved_clone_with_an_mcp_edit_refuses_instead_of_overwriting(world):
     live = live_servers(a)
     live["shared"] = edited
     write_live(a, live)
-    rc, out = world.run(a, "sync")
-    assert rc == 1 and "refusing to capture" in out
+    out = world.ok(a, "sync")
+    assert "local edits were merged" in out
+    assert repo_servers(a) == {"shared": edited, "good": GOOD, "other": QUIET}
     assert live_servers(a)["shared"] == edited
+    assert live_servers(a)["other"] == QUIET
+    assert (a.claude / "CLAUDE.md").read_bytes() == b"# newer shared\n"
 
 
 def test_moved_clone_with_a_hand_formatted_repo_file_still_skips_cleanly(world):

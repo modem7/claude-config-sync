@@ -1124,32 +1124,97 @@ def live_matches_commit(ctx: SyncCtx, sha: str, memory_dir: Path | None) -> bool
         return _same_tree(applied, live)
 
 
-def _tree_without_memory(ctx: SyncCtx, rev: str) -> str:
-    """The top level of `rev`'s tree with the memory/ entry left out."""
-    out = _out(ctx, "ls-tree", "-z", rev)
-    return "\0".join(r for r in out.split("\0") if r and r.split("\t", 1)[-1] != "memory")
+# Everything in the clone that capture writes or apply reads. memory/ is
+# added by synced_paths_differ. A new synced location must be listed here.
+_SYNCED_PATHS = ("dot-claude", "dot-agents", "machines", mcpsync.REPO_FILE, "integrations.json")
 
 
-def check_capture_is_safe(ctx: SyncCtx, memory_dir: Path | None) -> bool:
-    """True to capture, False to skip capture (live is stale but unmodified,
-    so integrate and apply bring it up to date). Raises Fail when live has
-    local edits AND the clone moved, which needs a human.
+def synced_paths_differ(ctx: SyncCtx, a: str, b: str, memory: bool) -> bool:
+    """True when commits `a` and `b` differ in anything live config mirrors."""
+    paths = [f":(literal){p}" for p in (*_SYNCED_PATHS, *(("memory",) if memory else ()))]
+    result = _git(ctx, "diff", "--quiet", "--no-ext-diff", "--no-renames", a, b, "--", *paths)
+    if result.returncode not in (0, 1):
+        _show_stderr(result)
+        raise Fail(f"could not compare commits {a} and {b} in {ctx.repo} (git diff failed).")
+    return result.returncode == 1
 
-    Capture copies live over the clone, so it must never run when the live
-    files are older than the clone's effective state: it would commit the
-    stale files over newer work. Trees are compared, not commit ids,
-    because each sync rebuilds the sync branch's commit.
+
+CAPTURE = "capture"
+SKIP = "skip"
+MERGE = "merge"
+
+
+@dataclass(frozen=True)
+class CapturePlan:
+    """What check_capture_is_safe decided. `base` is the last applied
+    commit (S) when action is MERGE, else ""."""
+
+    action: str
+    base: str = ""
+
+
+def _changed_paths(ctx: SyncCtx, a: str, b: str, *paths: str, only: str = "") -> list[str]:
+    """Paths that differ between commits `a` and `b` under the literal
+    `paths`; `only` is a --diff-filter value."""
+    args = ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff"]
+    if only:
+        args.append(f"--diff-filter={only}")
+    specs = [f":(literal){p}" for p in paths]
+    out = _out(ctx, *args, a, b, "--", *specs, what=f"could not compare {a} and {b} in {ctx.repo}.")
+    return [p for p in out.split("\0") if p]
+
+
+def _merge_hint() -> str:
+    return _hint(
+        "  Nothing was captured or changed. Review the differences, then run",
+        "  'claude-sync.sh pull' (discards local edits, applies the repo) or copy your",
+        "  edits somewhere safe first.",
+    )
+
+
+def _refuse_moved_ownership(ctx: SyncCtx, sha: str, eff: str) -> None:
+    """Merge mode only: capture decides from this machine's conf and its
+    profile and pool folders which live entries go where, so a move there
+    would misfile them. Raises Fail naming the paths."""
+    prof = current_profile(ctx)
+    moved = _changed_paths(ctx, sha, eff, f"machines/{ctx.hostname}.conf")
+    moved += _changed_paths(
+        ctx, sha, eff, f"machines/{prof}", f"machines/{profile.POOL}", only="AD"
+    )
+    if moved:
+        raise Fail(
+            "refusing to capture. The clone moved since the last apply and the live config"
+            " has local edits, but the move changed this machine's conf or profile, so"
+            " local edits can't be merged safely:\n"
+            + "\n".join(f"    {printable(p)}" for p in sorted(set(moved))),
+            hint=_merge_hint(),
+        )
+
+
+def check_capture_is_safe(ctx: SyncCtx, memory_dir: Path | None) -> CapturePlan:
+    """CAPTURE as usual, SKIP (live is stale but unmodified, so integrate
+    and apply bring it up to date), or MERGE when live has local edits AND
+    the clone moved: capture, then merge the move back in per file
+    (_merge_moved_paths). Raises Fail when the stamped commit is gone, or
+    when the move touched this machine's conf, profile or pool folders.
+
+    Capture copies live over the clone, so it must never run plainly when
+    the live files are older than the clone's effective state: it would
+    commit the stale files over newer work. Only synced paths are compared,
+    not commit ids (each sync rebuilds the sync branch's commit) or whole
+    trees (a pull that brought in only docs or scripts leaves live just as
+    current).
 
     memory_dir=None (basic tier, memory adoption) leaves memory out: a
     clone that moved only in memory/ counts as not moved.
     """
     stamp = applied_commit_stamp(ctx)
     if not stamp.is_file():
-        return True
+        return CapturePlan(CAPTURE)
     sha = stamp.read_text(encoding="utf-8", errors="replace").rstrip("\n")
     eff = effective_commit(ctx)
     if sha == eff:
-        return True
+        return CapturePlan(CAPTURE)
     if not _ok(ctx, "cat-file", "-e", f"{sha}^{{commit}}"):
         raise Fail(
             f"refusing to capture. The last applied commit {sha} (recorded in {stamp}) "
@@ -1164,23 +1229,341 @@ def check_capture_is_safe(ctx: SyncCtx, memory_dir: Path | None) -> bool:
                 " 'claude-sync.sh sync' (captures the live config as it is).",
             ),
         )
-    if tree_of(ctx, sha) == tree_of(ctx, eff):
-        return True
-    if memory_dir is None and _tree_without_memory(ctx, sha) == _tree_without_memory(ctx, eff):
-        return True
+    if not synced_paths_differ(ctx, sha, eff, memory_dir is not None):
+        return CapturePlan(CAPTURE)
     if live_matches_commit(ctx, sha, memory_dir):
         print(
             "claude-sync: the clone moved on since the last apply and the live config is "
             "unmodified; skipping capture so stale files are not committed.",
             file=sys.stderr,
         )
+        return CapturePlan(SKIP)
+    _refuse_moved_ownership(ctx, sha, eff)
+    return CapturePlan(MERGE, sha)
+
+
+# ── merge of a moved clone with local edits ──────────────────────────────
+# Capture has copied live (based on S, the last applied commit) over the
+# working tree, which held E (the effective commit). For each synced path
+# that differs between S and E, W (the working tree) is put right:
+#   W == E   nothing to do
+#   W == S   take E (live never touched it)
+#   else     three-way merge, or a conflict.
+# Every result is worked out before anything is written. Nothing here
+# hashes a file into the clone's .git: scan_captured runs after.
+
+_MISSING = object()
+
+
+@dataclass
+class _Version:
+    """One side of a path: kind is "absent", "file", "link" or "other"
+    (a folder, a submodule)."""
+
+    kind: str
+    data: bytes = b""
+    exec: bool = False
+
+
+class _JsonConflict(Exception):
+    pass
+
+
+def _tree_version(modes: dict[str, str], export: Path, rel: str) -> _Version:
+    mode = modes.get(rel)
+    if mode is None:
+        return _Version("absent")
+    if mode in ("100644", "100755"):
+        return _Version("file", (export / rel).read_bytes(), mode == "100755")
+    return _Version("link" if mode == "120000" else "other")
+
+
+def _work_version(repo: Path, rel: str) -> _Version:
+    path = repo / rel
+    # A file where a parent folder should be is a file/folder clash.
+    for parent in Path(rel).parents:
+        if str(parent) in ("", "."):
+            continue
+        p = repo / parent
+        if os.path.lexists(p) and (p.is_symlink() or not p.is_dir()):
+            return _Version("other")
+    if not os.path.lexists(path):
+        return _Version("absent")
+    if path.is_symlink():
+        return _Version("link")
+    if not path.is_file():
+        return _Version("other")
+    return _Version("file", path.read_bytes(), bool(path.stat().st_mode & 0o100))
+
+
+def _parse_json(data: bytes):
+    try:
+        return json.loads(data.decode("utf-8-sig"), parse_constant=_no_json)
+    except (UnicodeDecodeError, ValueError):
+        return _MISSING
+
+
+def _no_json(name: str):
+    raise ValueError(f"{name} is not JSON")
+
+
+def _json_same(a, b) -> bool:
+    if a is _MISSING or b is _MISSING:
+        return a is b
+    return overlay._json_eq(a, b)
+
+
+def _same(a: _Version, b: _Version, is_json: bool) -> bool:
+    if a.kind != b.kind:
         return False
-    raise Fail(
-        "refusing to capture. The clone's HEAD moved since the last apply and the live "
-        "config also has local edits, so capturing could overwrite newer repo changes.",
-        hint="  Review the differences, then run 'claude-sync.sh pull' (discards local edits, "
-        "applies the repo) or copy your edits somewhere safe first.",
-    )
+    if a.kind != "file":
+        return a.kind == "absent"  # links and others never count as equal
+    if a.data == b.data:
+        return True
+    if is_json:
+        pa, pb = _parse_json(a.data), _parse_json(b.data)
+        return pa is not _MISSING and pb is not _MISSING and overlay._json_eq(pa, pb)
+    return False
+
+
+def _merge_json(s, e, w):
+    """Three-way merge of parsed JSON, objects key by key (recursively).
+    _MISSING marks an absent key. Raises _JsonConflict."""
+    if _json_same(w, e) or _json_same(w, s):
+        return e
+    if _json_same(e, s):
+        return w
+    if isinstance(e, dict) and isinstance(w, dict) and (s is _MISSING or isinstance(s, dict)):
+        base = {} if s is _MISSING else s
+        out = {}
+        for key in [*w, *(k for k in e if k not in w)]:
+            v = _merge_json(base.get(key, _MISSING), e.get(key, _MISSING), w.get(key, _MISSING))
+            if v is not _MISSING:
+                out[key] = v
+        return out
+    raise _JsonConflict
+
+
+def _merge_text(
+    ctx: SyncCtx, s: bytes, e: bytes, w: bytes, scratch: Path, union: bool
+) -> bytes | None:
+    """git merge-file on temp copies; None on a conflict. The result is
+    read from the file, never from git's output (which is decoded text)."""
+    scratch.mkdir(parents=True, exist_ok=True)
+    cur, base, other = scratch / "current", scratch / "base", scratch / "other"
+    cur.write_bytes(w)
+    base.write_bytes(s)
+    other.write_bytes(e)
+    union_flag = ("--union",) if union else ()
+    args = ["merge-file", "-q", *union_flag, "--", str(cur), str(base), str(other)]
+    result = _git(ctx, *args)
+    if result.returncode != 0:
+        return None
+    return cur.read_bytes()
+
+
+def _merge_one(
+    ctx: SyncCtx, rel: str, s: _Version, e: _Version, w: _Version, scratch: Path
+) -> tuple[bytes, bool] | str:
+    """(bytes, exec) of the merge of a path changed on both sides, or the
+    reason it conflicts."""
+    if s.kind == "absent" and "absent" not in (e.kind, w.kind):
+        return "added here and in the repo"
+    if e.kind == "absent":
+        return "changed here, deleted in the repo"
+    if w.kind == "absent":
+        return "deleted here, changed in the repo"
+    if "link" in (s.kind, e.kind, w.kind):
+        return "a symbolic link"
+    if {s.kind, e.kind, w.kind} != {"file"}:
+        return "a file/folder clash"
+    if any(b"\0" in v.data for v in (s, e, w)):
+        return "a binary file"
+    exe = e.exec if w.exec == s.exec else w.exec
+    if rel.endswith(".json"):
+        parsed = [_parse_json(v.data) for v in (s, e, w)]
+        if any(p is _MISSING for p in parsed):
+            return "not valid JSON"
+        try:
+            merged = _merge_json(*parsed)
+        except _JsonConflict:
+            return "the same keys changed here and in the repo"
+        if rel == mcpsync.REPO_FILE and isinstance(merged, dict) and set(merged) == {"mcpServers"}:
+            return mcpsync.render_repo(merged["mcpServers"]), exe
+        return overlay.dump_json(merged), exe
+    out = _merge_text(ctx, s.data, e.data, w.data, scratch, union=rel == "memory/MEMORY.md")
+    if out is None:
+        return "the same lines changed here and in the repo"
+    return out, exe
+
+
+def _export_paths(ctx: SyncCtx, sha: str, rels: list[str], dest: Path, scratch: Path) -> None:
+    """Writes `rels` (all in commit `sha`) under dest, through a throwaway
+    index."""
+    env = {"GIT_INDEX_FILE": str(scratch / f"index-{sha}")}
+    batches = [rels[i:i + 100] for i in range(0, len(rels), 100)]
+    for args in (("read-tree", sha), *(
+        ("checkout-index", "-f", f"--prefix={dest.as_posix()}/", "--", *b) for b in batches
+    )):
+        result = _git(ctx, *args, env=env)
+        if result.returncode != 0:
+            raise Fail(
+                f"could not read commit {sha} in {ctx.repo} (git {args[0]} failed).",
+                hint=result.stderr.rstrip("\n"),
+            )
+
+
+def _write_version(repo: Path, rel: str, data: bytes | None, exe: bool) -> None:
+    """Puts `data` at rel in the working tree (the index is not touched),
+    or removes it when data is None."""
+    path = repo / rel
+    if data is None:
+        if os.path.lexists(path):
+            path.unlink()
+        return
+    _write_atomic(path, data)
+    if os.name != "nt":
+        path.chmod(0o755 if exe else 0o644)
+
+
+@dataclass
+class _MergeResult:
+    """What live holds for each moved path, for the snapshot stamp:
+    `from_base` paths as S has them; `premerge` paths as the bytes (and
+    exec bit) capture copied in before the merge."""
+
+    base: str
+    moved: set[str] = field(default_factory=set)
+    from_base: set[str] = field(default_factory=set)
+    premerge: dict[str, tuple[bytes, bool]] = field(default_factory=dict)
+
+
+def _merge_moved_paths(ctx: SyncCtx, base: str, eff: str, memory: bool) -> _MergeResult:
+    """See the comment above. Raises Fail naming every conflicting path,
+    before anything is written."""
+    paths = [*_SYNCED_PATHS, *(("memory",) if memory else ())]
+    moved = _changed_paths(ctx, base, eff, *paths)
+    result = _MergeResult(base, set(moved))
+    if not moved:
+        return result
+    s_modes, e_modes = tree_modes(ctx, base), tree_modes(ctx, eff)
+    writes: dict[str, tuple[bytes | None, bool]] = {}
+    chmods: dict[str, bool] = {}
+    conflicts: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="claude-sync-merge-") as tmp_name:
+        tmp = Path(tmp_name)
+        for sha, modes, name in ((base, s_modes, "s"), (eff, e_modes, "e")):
+            files = [r for r in moved if modes.get(r) in ("100644", "100755")]
+            if files:
+                _export_paths(ctx, sha, files, tmp / name, tmp)
+        moved_set = set(moved)
+        for rel in moved:
+            s = _tree_version(s_modes, tmp / "s", rel)
+            e = _tree_version(e_modes, tmp / "e", rel)
+            w = _work_version(ctx.repo, rel)
+            is_json = rel.endswith(".json")
+            if any(m.startswith(rel + "/") for m in moved_set):
+                conflicts.append(f"{rel} (a file/folder clash)")
+            elif _same(w, e, is_json):
+                if (
+                    {s.kind, e.kind, w.kind} == {"file"}
+                    and s.exec != e.exec and w.exec == s.exec
+                ):
+                    chmods[rel] = e.exec
+                    # Live keeps S's mode: the snapshot says so.
+                    result.premerge[rel] = (w.data, w.exec)
+                elif rel.startswith("machines/"):
+                    # Capture writes an owned or pool entry back only when it
+                    # was edited live, so E's bytes here do not show that
+                    # live holds them: the snapshot keeps S's version.
+                    result.from_base.add(rel)
+            elif _same(w, s, is_json):
+                if e.kind not in ("file", "absent") or w.kind not in ("file", "absent"):
+                    conflicts.append(f"{rel} (a symbolic link or folder)")
+                    continue
+                writes[rel] = (e.data if e.kind == "file" else None, e.exec)
+                result.from_base.add(rel)
+            else:
+                merged = _merge_one(ctx, rel, s, e, w, tmp / "merge")
+                if isinstance(merged, str):
+                    conflicts.append(f"{rel} ({merged})")
+                    continue
+                writes[rel] = merged
+                result.premerge[rel] = (w.data, w.exec)
+        if conflicts:
+            raise Fail(
+                "refusing to capture. The clone moved since the last apply and the live config"
+                " has local edits that can't be merged with it:\n"
+                + "\n".join(f"    {printable(c)}" for c in conflicts),
+                hint=_merge_hint(),
+            )
+    for rel, (data, exe) in writes.items():
+        _write_version(ctx.repo, rel, data, exe)
+    if os.name != "nt":
+        for rel, exe in chmods.items():
+            (ctx.repo / rel).chmod(0o755 if exe else 0o644)
+    return result
+
+
+def _record_live_snapshot(
+    ctx: SyncCtx, merge: _MergeResult, held: set[str]
+) -> None:
+    """After a merged capture, live does not hold the committed tree: the
+    moved paths are still as live had them. Records a commit of what live
+    holds (parent S) as applied, so a later run (after a push, which never
+    applies, or a failed run) merges against it. A held-back path, or a
+    pre-merge file the scan refuses, is recorded as S has it; nothing
+    unscanned is hashed."""
+    base, eff = merge.base, effective_commit(ctx)
+    premerge = {r: v for r, v in merge.premerge.items() if r not in held}
+    from_base = set(merge.from_base) | (held & merge.moved)
+    allow = secretscan.load_allow_list(machineconf.secretscan_allow_path(ctx.repo, ctx.hostname))
+    s_modes = tree_modes(ctx, base)
+    with tempfile.TemporaryDirectory(prefix="claude-sync-snap-") as tmp_name:
+        tmp = Path(tmp_name)
+        files = tmp / "files"
+        for rel, (data, _exe) in premerge.items():
+            (files / rel).parent.mkdir(parents=True, exist_ok=True)
+            (files / rel).write_bytes(data)
+        if premerge:
+            report = secretscan.scan_paths(files, list(premerge), allow)
+            for r in report.files:
+                if r.refused:
+                    from_base.add(r.path)
+                    premerge.pop(r.path, None)
+        env = {"GIT_INDEX_FILE": str(tmp / "index")}
+
+        def git_ok(*args: str) -> str:
+            result = _git(ctx, *args, env=env)
+            if result.returncode != 0:
+                raise Fail(
+                    f"could not record what the live config holds in {ctx.repo}"
+                    f" (git {args[0]} failed).",
+                    hint=result.stderr.rstrip("\n"),
+                )
+            return result.stdout.strip()
+
+        git_ok("read-tree", eff)
+        for rel in sorted(from_base):
+            if rel in s_modes:
+                sha = git_ok("rev-parse", f"{base}:{rel}")
+                git_ok("update-index", "--add", "--cacheinfo", f"{s_modes[rel]},{sha},{rel}")
+            else:
+                git_ok("update-index", "--force-remove", "--", rel)
+        for rel, (_data, exe) in premerge.items():
+            sha = git_ok("hash-object", "-w", "--no-filters", "--", str(files / rel))
+            mode = "100755" if exe else "100644"
+            git_ok("update-index", "--add", "--cacheinfo", f"{mode},{sha},{rel}")
+        tree = git_ok("write-tree")
+        snap = git_ok(
+            "commit-tree", tree, "-p", base, "-m",
+            "claude-sync: live config after a merged capture (not pushed)",
+        )
+    result = _git(ctx, "update-ref", "-m", "claude-sync: applied", "refs/claude-sync/applied", snap)
+    if result.returncode != 0:
+        _show_stderr(result)
+        raise Fail(f"could not record the applied commit in {ctx.repo} (git update-ref failed).")
+    _write_atomic(applied_commit_stamp(ctx), f"{snap}\n".encode())
 
 
 # ── begin, capture, integrate ────────────────────────────────────────────
@@ -1317,6 +1700,12 @@ def do_capture_and_commit(ctx: SyncCtx) -> bool:
     branch, then records it as applied. Skips (returns False) when live is
     stale but unmodified; raises Fail when that is not safe to tell.
 
+    When the clone moved since the last apply (S) and live has local edits,
+    the moved paths are merged per file after capture (_merge_moved_paths),
+    and what live actually holds is recorded as applied instead of the
+    commit (_record_live_snapshot): live gets the moved changes only at
+    the next apply.
+
     Memory follows memory_mode: left out entirely on the basic tier; on the
     first full-tier capture after basic, adopted (_adopt_memory) and
     copied in without deleting, after which the tier record is dropped.
@@ -1329,8 +1718,10 @@ def do_capture_and_commit(ctx: SyncCtx) -> bool:
     mcp = _mcp_plan(ctx)
     if mode == MEMORY_OFF:
         _record_memory_off(ctx)
-    if not check_capture_is_safe(ctx, memory_dir if mode == MEMORY_ON else None):
+    plan = check_capture_is_safe(ctx, memory_dir if mode == MEMORY_ON else None)
+    if plan.action == SKIP:
         return False
+    merging = plan.action == MERGE
 
     # With an override, local settings.json = shared * override, so it can't
     # be copied into the shared file verbatim: keep the shared file as it
@@ -1341,23 +1732,49 @@ def do_capture_and_commit(ctx: SyncCtx) -> bool:
     local_settings = ctx.claude_home / "settings.json"
     shared = ctx.repo / "dot-claude" / "settings.json"
     copied = False
-    try:
-        with tempfile.TemporaryDirectory(prefix="claude-sync-") as tmp_name:
-            tmp = Path(tmp_name)
-            split = local_settings.is_file() and (override.is_file() or stamp.is_file())
-            shared_before = tmp / "shared-before.json"
-            override_before = tmp / "override-before.json"
+    merge: _MergeResult | None = None
+    with tempfile.TemporaryDirectory(prefix="claude-sync-") as tmp_name:
+        tmp = Path(tmp_name)
+        split = local_settings.is_file() and (override.is_file() or stamp.is_file())
+        shared_before = tmp / "shared-before.json"
+        shared_eff = tmp / "shared-effective.json"
+        override_before = tmp / "override-before.json"
+        had_eff = False
+        # The override as the clone has it (None: no file), put back if a
+        # merge fails.
+        override_was = override.read_bytes() if merging and override.is_file() else None
+        # Capture refreshes the profile stamp for owned entries edited live;
+        # kept so a failed run can put it back, or the edit would no longer
+        # look like one and the next apply would overwrite it.
+        stamp_dir = profile.profile_stamp_dir(ctx.claude_home)
+        stamp_copy = tmp / "profile-stamp"
+        if stamp_dir.is_dir() and not stamp_dir.is_symlink():
+            shutil.copytree(stamp_dir, stamp_copy, symlinks=True)
+
+        def restore_clone_settings() -> None:
+            # Capture put the merged live file (shared plus override) in the
+            # clone. Left there, a later 'clone edits' commit (pull,
+            # bootstrap) would send the override's values out as shared.
+            # Always the effective commit's copy, also when merging (whose
+            # split base is the older S).
+            if split:
+                _restore_shared_settings(shared, shared_eff if had_eff else None)
+
+        try:
             if split:
                 # Every input is checked before capture touches the clone, so
                 # a typo fails with the working tree as it was.
                 for path in (local_settings, override, stamp):
                     if path.is_file():
                         overlay.load_json(path)
-                # From the effective commit, not the working tree: a run that
-                # failed after capture left the merged live file there.
-                had_shared = _export_shared_settings(
-                    ctx, effective_commit(ctx), shared_before, tmp
-                )
+                # From a commit, not the working tree: a run that failed
+                # after capture left the merged live file there. Live was
+                # applied from S, so a merge splits against S.
+                had_eff = _export_shared_settings(ctx, effective_commit(ctx), shared_eff, tmp)
+                if merging:
+                    _export_shared_settings(ctx, plan.base, shared_before, tmp)
+                else:
+                    shutil.copyfile(shared_eff, shared_before)
                 # What the last apply layered on. No record means nothing was:
                 # local lacking an override key then means "not applied yet".
                 override_before.write_bytes(stamp.read_bytes() if stamp.is_file() else b"{}\n")
@@ -1379,31 +1796,44 @@ def do_capture_and_commit(ctx: SyncCtx) -> bool:
                         local_settings, shared_before, override_before, override, shared
                     )
             except BaseException:
-                # Capture put the merged live file (shared plus override) in the
-                # clone. Left there, a later 'clone edits' commit (pull,
-                # bootstrap) would send the override's values out as shared.
-                if split:
-                    _restore_shared_settings(shared, shared_before if had_shared else None)
+                restore_clone_settings()
                 raise
 
-        if mcp is not None:
-            mcpsync.capture(claude_json_path(ctx), ctx.repo, mcp, mcpsync.default_say)
-        # Last capture step done: scan what it changed, hold back what is refused.
-        held = scan_captured(ctx)
-    except BaseException:
-        # Anything from the first copy to the end of the scan (Ctrl-C too):
-        # no unscanned live file may stay in the clone's working tree.
-        if copied:
-            _undo_capture(ctx)
-        raise
+            if mcp is not None:
+                mcpsync.capture(claude_json_path(ctx), ctx.repo, mcp, mcpsync.default_say)
+            if merging:
+                merge = _merge_moved_paths(
+                    ctx, plan.base, effective_commit(ctx), mode == MEMORY_ON
+                )
+            # Last capture step done: scan what it changed, hold back what is refused.
+            held = scan_captured(ctx)
+        except BaseException:
+            # Anything from the first copy to the end of the scan (Ctrl-C too):
+            # no unscanned live file may stay in the clone's working tree.
+            if copied:
+                if merging:
+                    restore_clone_settings()
+                    _restore_override(override, override_was)
+                _undo_capture(ctx)
+                _restore_profile_stamp(stamp_dir, stamp_copy)
+            raise
     refused = [r.path for r in held]
     commit_worktree(ctx, f"sync: {ctx.hostname} {_now()}")
-    # Live now equals the effective state apart from any held-back file,
-    # which stays live-only and is scanned again by every capture. The
-    # stamp is recorded even then: without it, the clean files just
-    # committed would make the next sync see "clone moved and live has
-    # local edits" and refuse to capture, instead of refusing the same way.
-    record_applied_commit(ctx)
+    if merge is not None:
+        # Live does not hold the moved changes yet: record what it holds.
+        _record_live_snapshot(ctx, merge, set(refused))
+        print(
+            "claude-sync: the clone had moved on since the last apply; local edits were"
+            " merged with it.",
+            file=sys.stderr,
+        )
+    else:
+        # Live now equals the effective state apart from any held-back file,
+        # which stays live-only and is scanned again by every capture. The
+        # stamp is recorded even then: without it, the clean files just
+        # committed would make the next sync see a moved clone and merge
+        # again, instead of refusing the same way.
+        record_applied_commit(ctx)
     if mode == MEMORY_ADOPT and not any(r.startswith("memory/") for r in refused):
         # Local memory is all in the commit now, so a mirroring apply loses nothing.
         # Not while a memory file is held back: the apply would delete it.
@@ -1411,6 +1841,41 @@ def do_capture_and_commit(ctx: SyncCtx) -> bool:
     if held:
         raise _refusal(ctx, held)
     return True
+
+
+def _restore_profile_stamp(stamp_dir: Path, copy: Path) -> None:
+    """Puts the profile stamp back as it was before capture (removes it
+    when there was none). Best effort, like _restore_shared_settings."""
+    try:
+        if stamp_dir.is_symlink():
+            return
+        if stamp_dir.is_dir():
+            shutil.rmtree(stamp_dir)
+        if copy.is_dir():
+            shutil.copytree(copy, stamp_dir, symlinks=True)
+    except OSError as err:
+        print(
+            f"claude-sync: could not restore {stamp_dir} ({err}); a profile entry edited"
+            " here may be overwritten by the next apply, so copy it somewhere safe first.",
+            file=sys.stderr,
+        )
+
+
+def _restore_override(path: Path, data: bytes | None) -> None:
+    """Puts the override back as it was (data None: removes one the split
+    created). Best effort, like _restore_shared_settings."""
+    try:
+        if data is None:
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
+        elif not path.is_file() or path.read_bytes() != data:
+            _write_atomic(path, data)
+    except OSError as err:
+        print(
+            f"claude-sync: could not restore {path} ({err}); before the next pull or sync,"
+            f" run: git -C {path.parent.parent} checkout -- machines/{path.name}",
+            file=sys.stderr,
+        )
 
 
 # ── secret scan at capture ───────────────────────────────────────────────
@@ -1543,13 +2008,41 @@ def _uncommitted_in_roots(ctx: SyncCtx, base: str) -> list[str]:
     return sorted({p for p in (changed + "\0" + untracked).split("\0") if p})
 
 
+def _put_back_deleted(ctx: SyncCtx, base: str) -> bool:
+    """Writes back every file under the capture roots that `base` has and
+    the working tree lacks, from `base` (already in .git), leaving the
+    index alone. True when all of them are back."""
+    out = _out(
+        ctx, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", base,
+        "--", *_capture_roots(ctx),
+    )
+    gone = [p for p in out.split("\0") if p]
+    if not gone:
+        return True
+    ok = True
+    with tempfile.TemporaryDirectory(prefix="claude-sync-undo-") as tmp_name:
+        tmp = Path(tmp_name)
+        _export_paths(ctx, base, gone, tmp / "files", tmp)
+        for rel in gone:
+            try:
+                dest = ctx.repo / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(tmp / "files" / rel, dest)
+            except OSError:
+                ok = False
+    return ok
+
+
 def _undo_capture(ctx: SyncCtx) -> None:
     """After capture copied live files into the clone and then failed (an
     error, Ctrl-C, a failed hold-back): puts every path capture added or
     changed back as the effective commit has it, so no unscanned live file
-    is left for a later 'clone edits' commit. The live config keeps them,
-    so the next capture copies them again. Best effort: never raises, and
-    says what to check by hand when a step fails."""
+    is left for a later 'clone edits' commit. Files capture mirrored away
+    are put back too, or that commit would send their deletion out (a
+    refused merge leaves a file the moved clone added that live never had).
+    The live config keeps its files, so the next capture copies them
+    again. Best effort: never raises, and says what to check by hand when
+    a step fails."""
     try:
         base = effective_commit(ctx)
         try:
@@ -1562,7 +2055,7 @@ def _undo_capture(ctx: SyncCtx) -> None:
                 _restore_path(ctx, base, rel)
             except (Fail, OSError):
                 failed.append(rel)
-        clean = not failed
+        clean = not failed and _put_back_deleted(ctx, base)
     except Exception:  # noqa: BLE001 - best effort; the original error is re-raised
         clean = False
     if clean:

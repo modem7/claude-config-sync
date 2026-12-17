@@ -677,30 +677,350 @@ def test_rules_commands_and_keybindings_reach_another_machine(world):
     assert (a.claude / "keybindings.json").read_bytes() == b'{"bindings":[]}\n'
 
 
-def test_a_local_only_rule_on_a_moved_clone_is_refused_not_deleted(world):
+def test_a_local_only_rule_on_a_moved_clone_is_merged_not_deleted(world):
     a, _ = _fast_forward_clone_without_apply(world)
     (a.claude / "rules").mkdir(exist_ok=True)
     (a.claude / "rules" / "mine.md").write_bytes(b"mine\n")
-    rc, out = world.run(a, "sync")
-    assert rc == 1
-    assert "refusing to capture" in out
+    out = world.ok(a, "sync")
+    assert "refusing" not in out
     assert (a.claude / "rules" / "mine.md").read_bytes() == b"mine\n"
-    assert not (a.repo / "dot-claude" / "rules" / "mine.md").exists()
+    assert (a.claude / "hooks" / "new-hook.sh").is_file()
+    shown = git("-C", world.origin, "show", "sync/host-a:dot-claude/rules/mine.md").stdout
+    assert shown == "mine\n"
 
 
-def test_clone_moved_and_live_edited_is_refused_and_changes_nothing(world):
+MERGED = "local edits were merged"
+
+
+def _move_clone(world: World, m: Machine, files: dict[str, bytes | None]) -> None:
+    """Another machine's change lands on origin and this clone integrates
+    it without an apply: the clone moved, live did not."""
+    world.commit_on_origin(files, "moved on elsewhere")
+    ctx = m.ctx()
+    with ExitStack() as stack:
+        gitflow.begin_sync(ctx, stack)
+        gitflow.do_integrate(ctx)
+
+
+def _clean_clone(m: Machine) -> bool:
+    return git("-C", m.repo, "status", "--porcelain").stdout == ""
+
+
+def test_clone_moved_and_live_edited_merges_both(world):
+    """Disjoint changes: the clone's new hook and the live CLAUDE.md edit
+    both survive, live and in the PR (risks row 11)."""
     a, _ = _fast_forward_clone_without_apply(world)
     (a.claude / "CLAUDE.md").write_text("local edit\n")
+    out = world.ok(a, "sync")
+    assert MERGED in out and "refusing" not in out
+    assert read(a.claude / "CLAUDE.md") == "local edit\n"
+    assert (a.claude / "hooks" / "new-hook.sh").read_text() == "echo new-hook\n"
+    for path, want in (("dot-claude/CLAUDE.md", "local edit\n"),
+                       ("dot-claude/hooks/new-hook.sh", "echo new-hook\n")):
+        assert git("-C", world.origin, "show", f"sync/host-a:{path}").stdout == want
+    # Applied: the stamp is the effective commit again.
+    eff = gitflow.effective_commit(a.ctx())
+    assert read(a.claude / ".claude-sync-applied-commit") == eff + "\n"
+
+
+def test_same_line_edits_on_a_moved_clone_are_refused_and_change_nothing(world):
+    a = world.machine("a")
+    _move_clone(world, a, {"dot-claude/CLAUDE.md": b"# shared, from elsewhere\n"})
+    (a.claude / "CLAUDE.md").write_text("# shared, edited here\n")
+    stamp = read(a.claude / ".claude-sync-applied-commit")
     before = rev(a.repo, "HEAD")
     refs = origin_refs(world)
     rc, out = world.run(a, "sync")
     assert rc == 1
     assert "refusing to capture" in out
+    assert "dot-claude/CLAUDE.md" in out
+    assert "claude-sync.sh pull" in out
     assert rev(a.repo, "HEAD") == before
-    assert read(a.claude / "CLAUDE.md") == "local edit\n"
-    assert (a.repo / "dot-claude" / "hooks" / "new-hook.sh").is_file()
+    assert read(a.claude / "CLAUDE.md") == "# shared, edited here\n"
+    assert read(a.repo / "dot-claude" / "CLAUDE.md") == "# shared, from elsewhere\n"
+    assert _clean_clone(a)
+    assert read(a.claude / ".claude-sync-applied-commit") == stamp
     assert origin_refs(world) == refs
     assert not has_ref(a.repo, "refs/heads/sync/host-a")
+
+
+@pytest.mark.parametrize("added", ["dot-claude/agents/from-b.md", "memory/from-b.md"])
+def test_a_refused_merge_keeps_files_the_repo_added_and_pull_does_not_delete_them(world, added):
+    """Capture mirrored the moved clone's new file away before the merge
+    refused: the undo puts it back, so pull's 'clone edits' commit never
+    sends its deletion out (risks row 11)."""
+    a = world.machine("a")
+    _move_clone(world, a, {
+        "dot-claude/CLAUDE.md": b"# shared, from elsewhere\n",
+        added: b"from b\n",
+    })
+    (a.claude / "CLAUDE.md").write_text("# shared, edited here\n")
+    rc, out = world.run(a, "sync")
+    assert rc == 1 and "refusing to capture" in out
+    assert (a.repo / added).read_bytes() == b"from b\n"
+    assert _clean_clone(a)
+    world.ok(a, "pull")
+    assert effective_show(a.repo, a.host, added) == "from b\n"
+    assert not has_ref(a.repo, "refs/heads/sync/host-a")
+
+
+def test_a_refused_merge_keeps_a_profile_edit_for_the_next_capture(world):
+    """Capture refreshes the profile stamp for an owned entry edited live;
+    a refused merge puts the stamp back, so the edit is still seen as one."""
+    world.seed_profiles()
+    a = world.machine("a")
+    pa = a.repo / "machines" / "host-a"
+    (pa / "agents").mkdir(parents=True)
+    (pa / "agents" / "helper.md").write_bytes(b"host-a helper\n")
+    world.sync_as(a, "sync")
+    assert (a.claude / "agents" / "helper.md").read_bytes() == b"host-a helper\n"
+    _move_clone(world, a, {"dot-claude/CLAUDE.md": b"# shared, from elsewhere\n"})
+    (a.claude / "CLAUDE.md").write_text("# shared, edited here\n")
+    (a.claude / "agents" / "helper.md").write_bytes(b"host-a helper, edited\n")
+    rc, out = world.run(a, "sync")
+    assert rc == 1 and "refusing to capture" in out
+    assert _clean_clone(a)
+    (a.claude / "CLAUDE.md").write_text("# shared, from elsewhere\n")
+    world.ok(a, "sync")
+    got = effective_show(a.repo, a.host, "machines/host-a/agents/helper.md")
+    assert got == "host-a helper, edited\n"
+    assert (a.claude / "agents" / "helper.md").read_bytes() == b"host-a helper, edited\n"
+
+
+def test_an_edit_to_a_file_deleted_in_the_repo_is_a_conflict(world):
+    world.commit_on_origin({"dot-claude/agents/old.md": b"old\n"}, "old agent")
+    a = world.machine("a")
+    _move_clone(world, a, {"dot-claude/agents/old.md": None})
+    (a.claude / "agents" / "old.md").write_text("edited here\n")
+    rc, out = world.run(a, "sync")
+    assert rc == 1 and "refusing to capture" in out
+    assert "dot-claude/agents/old.md (changed here, deleted in the repo)" in out
+    assert (a.claude / "agents" / "old.md").read_text() == "edited here\n"
+    assert _clean_clone(a)
+
+
+def test_a_file_changed_only_in_the_repo_keeps_the_repo_version(world):
+    world.commit_on_origin({"dot-claude/agents/helper.md": b"helper v1\n"}, "helper")
+    a = world.machine("a")
+    assert (a.claude / "agents" / "helper.md").read_bytes() == b"helper v1\n"
+    _move_clone(world, a, {"dot-claude/agents/helper.md": b"helper v2\n"})
+    (a.claude / "CLAUDE.md").write_text("local edit\n")
+    out = world.ok(a, "sync")
+    assert MERGED in out
+    assert (a.claude / "agents" / "helper.md").read_bytes() == b"helper v2\n"
+    assert read(a.claude / "CLAUDE.md") == "local edit\n"
+    assert effective_show(a.repo, a.host, "dot-claude/agents/helper.md") == "helper v2\n"
+
+
+def test_a_memory_file_and_rule_added_in_the_repo_survive(world):
+    a = world.machine("a")
+    _move_clone(world, a, {
+        "memory/from-b.md": b"b's memory\n",
+        "dot-claude/rules/style.md": b"# style\n",
+    })
+    (a.claude / "CLAUDE.md").write_text("local edit\n")
+    world.ok(a, "sync")
+    mem = gitflow.memory_dir_of(a.ctx())
+    assert (mem / "from-b.md").read_bytes() == b"b's memory\n"
+    assert (a.claude / "rules" / "style.md").read_bytes() == b"# style\n"
+    assert effective_show(a.repo, a.host, "memory/from-b.md") == "b's memory\n"
+    assert effective_show(a.repo, a.host, "dot-claude/CLAUDE.md") == "local edit\n"
+
+
+def test_a_file_deleted_in_the_repo_stays_deleted(world):
+    world.commit_on_origin({"dot-claude/agents/old.md": b"old\n"}, "old agent")
+    a = world.machine("a")
+    assert (a.claude / "agents" / "old.md").is_file()
+    _move_clone(world, a, {"dot-claude/agents/old.md": None})
+    (a.claude / "CLAUDE.md").write_text("local edit\n")
+    world.ok(a, "sync")
+    assert not (a.claude / "agents" / "old.md").exists()
+    names = git("-C", world.origin, "ls-tree", "-r", "--name-only", "sync/host-a").stdout
+    assert "dot-claude/agents/old.md" not in names
+    assert "dot-claude/CLAUDE.md" in names
+
+
+def test_settings_with_an_override_merge_key_by_key_without_a_leak(world):
+    a = _override_machine(world)
+    _move_clone(world, a, {"dot-claude/settings.json": b'{"theme":"dark","model":"opus"}\n'})
+    s = settings(a.claude / "settings.json")
+    assert "model" not in s
+    s["theme"] = "light"
+    (a.claude / "settings.json").write_text(json.dumps(s))
+    out = world.ok(a, "sync")
+    assert MERGED in out
+    live = settings(a.claude / "settings.json")
+    assert live["theme"] == "light" and live["model"] == "opus"
+    assert live["enabledPlugins"]["dnd@m"] is True
+    shared = json.loads(effective_show(a.repo, a.host, "dot-claude/settings.json"))
+    assert shared == {"theme": "light", "model": "opus"}
+    ov = settings(a.repo / "machines" / "host-a.settings.json")
+    assert ov == {"enabledPlugins": {"dnd@m": True}}
+
+
+@pytest.mark.parametrize("undo", [True, False], ids=["undo", "undo-failed"])
+def test_a_settings_conflict_with_an_override_leaves_the_clone_at_the_effective_commit(
+    world, monkeypatch, undo
+):
+    """A refused merge after the split puts the clone's shared settings.json
+    and override back as the effective commit has them, not the older base
+    (risks row 27), even when the general undo does nothing."""
+    a = _override_machine(world)
+    _move_clone(world, a, {"dot-claude/settings.json": b'{"theme":"solarized"}\n'})
+    committed = effective_show(a.repo, a.host, "dot-claude/settings.json")
+    ov = read(a.repo / "machines" / "host-a.settings.json")
+    s = settings(a.claude / "settings.json")
+    s["theme"] = "light"
+    s["enabledPlugins"]["dnd@m"] = False  # the split rewrites the override
+    (a.claude / "settings.json").write_text(json.dumps(s))
+    if not undo:
+        monkeypatch.setattr(gitflow, "_undo_capture", lambda _ctx: None)
+    rc, out = world.run(a, "sync")
+    assert rc == 1 and "refusing to capture" in out
+    assert "dot-claude/settings.json" in out
+    assert read(a.repo / "dot-claude" / "settings.json") == committed
+    assert read(a.repo / "machines" / "host-a.settings.json") == ov
+    if undo:
+        assert _clean_clone(a)
+    assert settings(a.claude / "settings.json")["theme"] == "light"
+
+
+def test_push_in_merge_mode_then_another_edit_then_sync_converges(world):
+    a = world.machine("a")
+    s_sha = read(a.claude / ".claude-sync-applied-commit").strip()
+    _move_clone(world, a, {"dot-claude/agents/from-b.md": b"from b\n"})
+    (a.claude / "CLAUDE.md").write_text("edit one\n")
+    out = world.ok(a, "push")
+    assert MERGED in out
+    # push never applies: live still lacks the moved file, and the stamp
+    # records what live holds (parent: the last applied commit), not the PR.
+    assert not (a.claude / "agents" / "from-b.md").exists()
+    stamp = read(a.claude / ".claude-sync-applied-commit").strip()
+    assert stamp != gitflow.effective_commit(a.ctx())
+    assert rev(a.repo, f"{stamp}^") == s_sha
+    assert rev(a.repo, "refs/claude-sync/applied") == stamp
+    assert git("-C", a.repo, "cat-file", "-e", f"{stamp}:dot-claude/agents/from-b.md",
+               check=False).returncode != 0
+    assert git("-C", a.repo, "show", f"{stamp}:dot-claude/CLAUDE.md").stdout == "edit one\n"
+
+    (a.claude / "agents" / "mine.md").write_text("mine\n")
+    out = world.ok(a, "sync")
+    assert "refusing" not in out
+    assert read(a.claude / "CLAUDE.md") == "edit one\n"
+    assert (a.claude / "agents" / "from-b.md").read_text() == "from b\n"
+    assert (a.claude / "agents" / "mine.md").read_text() == "mine\n"
+    for path in ("dot-claude/CLAUDE.md", "dot-claude/agents/from-b.md",
+                 "dot-claude/agents/mine.md"):
+        git("-C", world.origin, "cat-file", "-e", f"sync/host-a:{path}")
+    # Converged: one more sync changes nothing.
+    tip = rev(world.origin, "sync/host-a")
+    out = world.ok(a, "sync")
+    assert "refusing" not in out and MERGED not in out
+    assert rev(world.origin, "sync/host-a") == tip
+
+
+def test_a_secret_in_a_merged_edit_is_held_and_never_reaches_git(world):
+    token = "gh" + "p_" + "A1b2" * 9
+    lines = [f"line {i}\n" for i in range(12)]
+    world.commit_on_origin({"dot-claude/CLAUDE.md": "".join(lines).encode()}, "long CLAUDE.md")
+    a = world.machine("a")
+    theirs = list(lines)
+    theirs[1] = "line 1, from elsewhere\n"
+    _move_clone(world, a, {"dot-claude/CLAUDE.md": "".join(theirs).encode()})
+    mine = list(lines)
+    mine[10] = f"line 10 uses {token}\n"
+    (a.claude / "CLAUDE.md").write_text("".join(mine))
+    rc, out = world.run(a, "sync")
+    assert rc == 1 and "held back" in out
+    assert token not in out
+    assert token in read(a.claude / "CLAUDE.md")
+    for repo in (a.repo, world.origin):
+        objects = subprocess.run(
+            ["git", "-C", str(repo), "cat-file", "--batch-all-objects", "--batch"],
+            capture_output=True, check=True,
+        ).stdout
+        assert token.encode() not in objects
+    # Once the secret is gone the merge goes through.
+    mine[10] = "line 10, edited here\n"
+    (a.claude / "CLAUDE.md").write_text("".join(mine))
+    world.ok(a, "sync")
+    want = list(lines)
+    want[1], want[10] = theirs[1], mine[10]
+    assert read(a.claude / "CLAUDE.md") == "".join(want)
+    assert effective_show(a.repo, a.host, "dot-claude/CLAUDE.md") == "".join(want)
+
+
+def test_memory_index_appended_on_both_sides_keeps_both(world):
+    world.commit_on_origin({"memory/MEMORY.md": b"- one\n"}, "memory index")
+    a = world.machine("a")
+    mem = gitflow.memory_dir_of(a.ctx())
+    assert (mem / "MEMORY.md").read_bytes() == b"- one\n"
+    _move_clone(world, a, {"memory/MEMORY.md": b"- one\n- from elsewhere\n"})
+    (mem / "MEMORY.md").write_bytes(b"- one\n- from here\n")
+    world.ok(a, "sync")
+    got = (mem / "MEMORY.md").read_text()
+    assert got.startswith("- one\n")
+    assert "- from elsewhere\n" in got and "- from here\n" in got
+    assert effective_show(a.repo, a.host, "memory/MEMORY.md") == got
+
+
+def test_basic_tier_merges_and_leaves_memory_alone(world):
+    world.commit_on_origin(
+        {"machines/host-a.conf": b"TIER=basic\n", "memory/shared.md": b"shared memory\n"},
+        "host-a is basic",
+    )
+    a = world.machine("a")
+    assert gitflow.memory_mode(a.ctx()) == gitflow.MEMORY_OFF
+    _move_clone(world, a, {
+        "memory/shared.md": b"shared memory, edited\n",
+        "dot-claude/agents/from-b.md": b"from b\n",
+    })
+    (a.claude / "CLAUDE.md").write_text("local edit\n")
+    out = world.ok(a, "sync")
+    assert MERGED in out
+    assert (a.claude / "agents" / "from-b.md").read_text() == "from b\n"
+    assert read(a.claude / "CLAUDE.md") == "local edit\n"
+    assert not (a.claude / "projects").exists()
+    assert git("-C", world.origin, "diff", "--quiet", "master", "sync/host-a", "--", "memory",
+               check=False).returncode == 0
+
+
+@pytest.mark.parametrize("files", [
+    {"machines/host-a/agents/helper.md": b"host-a helper\n"},
+    {"machines/_shared/skills/pooled/SKILL.md": b"pooled\n"},
+    {"machines/host-a.conf": b"PRIMARY_PROJECT_PATH=/home/user/project\nPROFILE=other\n"},
+], ids=["profile", "pool", "conf"])
+def test_a_moved_profile_or_conf_refuses_a_merge(world, files):
+    a = world.machine("a")
+    _move_clone(world, a, files)
+    (a.claude / "CLAUDE.md").write_text("local edit\n")
+    refs = origin_refs(world)
+    rc, out = world.run(a, "sync")
+    assert rc == 1 and "refusing to capture" in out
+    assert next(iter(files)) in out
+    assert read(a.claude / "CLAUDE.md") == "local edit\n"
+    assert _clean_clone(a)
+    assert origin_refs(world) == refs
+
+
+def test_a_clone_moved_only_outside_synced_paths_does_not_refuse(world):
+    """A manual pull that brought in docs or scripts changes nothing live
+    mirrors, so a local edit is captured as usual (risks row 11)."""
+    a = world.machine("a")
+    b = world.machine("b")
+    git("-C", b.repo, "checkout", "-q", "-b", "docs-only")
+    (b.repo / "weekly-review").mkdir(exist_ok=True)
+    (b.repo / "weekly-review" / "note.md").write_text("docs\n")
+    git("-C", b.repo, "add", "-A")
+    git("-C", b.repo, "commit", "-q", "-m", "docs only")
+    git("-C", b.repo, "push", "-q", "origin", "HEAD:master")
+    git("-C", a.repo, "pull", "-q", "--ff-only")
+    (a.claude / "CLAUDE.md").write_text("local edit\n")
+    out = world.ok(a, "sync")
+    assert "refusing" not in out
+    assert read(a.claude / "CLAUDE.md") == "local edit\n"
+    assert read(a.repo / "dot-claude" / "CLAUDE.md") == "local edit\n"
+    assert (a.repo / "weekly-review" / "note.md").is_file()
 
 
 def test_pending_pr_plus_manual_pull_plus_live_edit_keeps_both(world):
@@ -1181,3 +1501,21 @@ def test_a_missing_pool_skill_fails_apply_before_the_machine_changes(world):
     assert (a.agents / "skills" / "only-a" / "SKILL.md").read_bytes() == b"host-a only\n"
     assert (a.claude / "agents" / "helper.md").read_bytes() == b"host-a helper\n"
     assert sorted(p.relative_to(stamp).as_posix() for p in stamp.rglob("*")) == stamp_before
+
+
+def test_an_owned_entry_moved_then_push_then_a_live_edit_keeps_both(world):
+    """push never applies, so live still holds the old owned entry: the
+    snapshot must record that, not the moved clone's version."""
+    world.seed_profiles()
+    a = world.machine("a")
+    owned = a.repo / "machines" / "host-a" / "agents"
+    owned.mkdir(parents=True)
+    (owned / "helper.md").write_bytes(b"l1\nl2\nl3\nl4\nl5\n")
+    world.sync_as(a, "sync")
+    _move_clone(world, a, {"machines/host-a/agents/helper.md": b"l1 upstream\nl2\nl3\nl4\nl5\n"})
+    (a.claude / "CLAUDE.md").write_text("local edit\n")
+    assert MERGED in world.ok(a, "push")
+    (a.claude / "agents" / "helper.md").write_bytes(b"l1\nl2\nl3\nl4\nl5 mine\n")
+    world.ok(a, "sync")
+    got = effective_show(a.repo, a.host, "machines/host-a/agents/helper.md")
+    assert "l1 upstream" in got and "l5 mine" in got

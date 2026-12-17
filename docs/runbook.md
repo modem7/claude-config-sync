@@ -185,7 +185,7 @@ git -C ~/claude-config reset -q --hard
 
 A machine without them is fine: capture skips what is missing and the repo copy is kept.
 
-If a sync says "refusing to capture" because the clone moved while this machine had its own rules or commands, copy `~/.claude/rules/`, `~/.claude/commands/` and `~/.claude/keybindings.json` somewhere safe first, as `pull` discards them. Run `pull`, copy the files back, then run `sync` to propose them.
+If the clone moved while this machine had its own rules or commands, `sync` merges them with the moved clone and says "local edits were merged". If it says "refusing to capture" instead, the same file changed on both sides; see "the clone moved since the last apply" below.
 
 ## Sync refuses to push: origin is public, a template, or unchecked
 
@@ -211,6 +211,10 @@ A real content conflict is reported, not guessed at: this machine's pending chan
 "… is a hook script tracked without the exec bit": a hook was committed as `100644`, usually from Windows, so Linux and macOS get it non-executable. On Windows run `git -C ~/claude-config update-index --chmod=+x -- <path>`; on Linux or macOS run `chmod +x` on the file in `~/claude-config` and on its live copy under `~/.claude/hooks/`, if there is one. Then run `claude-sync.sh sync` and merge its PR.
 
 "another claude-sync run is still working": another session's sync holds the lock. Wait and re-run. The lock frees itself when that run exits. `CLAUDE_SYNC_LOCK_WAIT=<seconds>` waits longer; it must be a number of seconds, 0 or more.
+
+"the clone had moved on since the last apply; local edits were merged with it": the clone took in changes (a manual `git pull`, or a `push`, which never applies) while the live config also had edits. Each file changed in the clone is merged with the live copy: a file only the clone changed takes the clone's version, JSON files merge key by key, other text files line by line, and `memory/MEMORY.md` keeps the lines of both. Nothing to do; the next apply brings the clone's changes into the live config.
+
+"refusing to capture. The clone moved since the last apply …": the merge above found a conflict, and the message lists each file and why: the same lines or keys changed on both sides, a file changed on one side and deleted on the other, a binary file, a link, a file/folder clash or invalid JSON. It also refuses when the move changed this machine's `machines/<hostname>.conf` or added or removed files under `machines/<profile>/` or `machines/_shared/`. Nothing was captured or changed. Copy your edits to those files somewhere safe, run `pull` (discards local edits, applies the repo), then make the edits again and run `sync`.
 
 "the last applied commit ... is no longer in": the stamp in `~/.claude/.claude-sync-applied-commit` points at a commit the clone lost (re-cloned or garbage-collected; it is pinned as `refs/claude-sync/applied` now). Either `pull` (discards local edits), or copy your edits aside, delete the stamp and run `sync`.
 
