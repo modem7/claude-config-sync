@@ -439,6 +439,18 @@ Everything goes through one entry point. On Linux and macOS it is `claude-sync.s
 "%USERPROFILE%\claude-config\claude-sync.cmd" sync      :: Windows Command Prompt
 ```
 
+### Commands on your PATH
+
+The installer puts these in `~/.local/bin`, each calling the script in the clone it installed from, so you can run them from any folder:
+
+| Command | Runs |
+|---|---|
+| `claude-sync` (Linux and macOS also `claude-sync.sh`) | `claude-sync.sh` (Windows: `claude-sync.cmd`) |
+| `claude-integration` | `scripts/integration.py` |
+| `claude-list-disabled` | `scripts/list_disabled.py` |
+
+A machine that was installed before these existed gets them only when you run the installer again (`install.sh`, on Windows `install.cmd`). Re-running it also points them at a clone you have moved. It never replaces a file or link it did not write. It tells you when `~/.local/bin` is not on your `PATH` (on Windows you usually have to add `%USERPROFILE%\.local\bin` yourself).
+
 ### Installer options
 
 | Option | What it does |

@@ -645,3 +645,11 @@ The hooks call `~/claude-config/claude-sync.sh`, a shim that runs the Python. On
 - [ ] Check the Windows CI job is green, and walk the Windows checklist in `docs/python-port.md`, then run `docs/windows-manual-test.md`.
 - [ ] On Windows, after the first Python sync, delete once any real folders under `~/.claude/skills` that Git Bash's `ln -sfn` left as copies of `~/.agents/skills/<name>`. The Python only replaces links and junctions there, never a real folder, so those copies would stay stale.
 - [ ] Know that on Windows the hook timeout kills Python outright, with no handler run. Recover as after a power loss: run `claude-sync.sh doctor`, and remove a stale git `.lock` file as in "A sync seems stuck".
+
+## The `claude-sync` command is not found
+
+The installer puts `claude-sync`, `claude-integration` and `claude-list-disabled` in `~/.local/bin` (on Linux and macOS also `claude-sync.sh`). A machine installed before that gets them by re-running the installer from its clone (`install.sh`, or `install.cmd` on Windows).
+
+- Still not found: check `~/.local/bin` is on `PATH`, then open a new terminal.
+- "was not written by this installer, so it was left alone": a file of that name already exists. Remove or rename it, then re-run the installer.
+- Moved the clone: re-run the installer so the commands point at the new folder.

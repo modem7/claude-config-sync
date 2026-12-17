@@ -355,6 +355,7 @@ Close the window afterwards: it holds throwaway values for `USERPROFILE` and `HO
 | W15 apply backups | | |
 | W16 session status line | | |
 | W17 `doctor install-plugins` | | |
+| W19 `~/.local/bin` commands | | |
 
 ## Not covered here
 
@@ -480,3 +481,18 @@ py -3 $cl scan
 5. In an administrator shell: scan again. Expect `system` (the update cache needs `--ids`, it carries a warning) and `wsl` offered. Apply `wsl` only when no distro or Docker Desktop work is running: it runs `wsl --shutdown`. Check the `.vhdx` shrinks, and note whether `Optimize-VHD` or `diskpart` did it.
 6. Apply `system` DISM item; expect `StartComponentCleanup` completes.
 7. Check `%LOCALAPPDATA%\claude-cleanup\removals.jsonl` lists each removal, and that a path in `%APPDATA%\claude-cleanup\keep` is never offered.
+
+## W19. The installer's `~/.local/bin` commands
+
+The text of the `.cmd` files is tested on Linux; they have never been run. Set up as above (throwaway `USERPROFILE`). This calls only the function that writes them.
+
+```powershell
+$env:PYTHONPATH = "$T\repo"
+& $py -c "import os; from pathlib import Path; from claude_sync.commands import install_commands as i; i(Path(os.environ['CLAUDE_SYNC_REPO_DIR']), Path(os.environ['USERPROFILE']), os.environ, windows=True)"
+$bin = "$env:USERPROFILE\.local\bin"
+& "$bin\claude-sync.cmd" bogus; "exit=$LASTEXITCODE"
+& "$bin\claude-integration.cmd" --help; "exit=$LASTEXITCODE"
+cmd /c "$bin\claude-list-disabled.cmd"
+```
+Expect: the usage text and `exit=1`; the `integration.py` usage and `exit=0`; a report with no "repo not found" warning. Repeat with `$T` under a folder whose name has a space and `&`.
+

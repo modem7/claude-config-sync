@@ -6,6 +6,8 @@ prompt on a terminal) into CLAUDE_SYNC_REPO_DIR (default ~/claude-config),
 provisions the companion tools the tier needs (claude_sync.tools), writes
 machines/<hostname>.conf on a new machine, then hands over to the sync
 tool: `bootstrap` for a new machine, `sync` when the conf already existed.
+Just before that it puts the claude-sync, claude-integration and
+claude-list-disabled commands in ~/.local/bin (claude_sync.commands).
 That first sync goes out on sync/<hostname> with its PR, like any other;
 nothing is ever pushed to the default branch.
 
@@ -71,7 +73,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from claude_sync import cli, machineconf, profile, skilllinks, syncfiles, tools
+from claude_sync import cli, commands, machineconf, profile, skilllinks, syncfiles, tools
 from claude_sync.gitflow import _git
 from claude_sync.syncfiles import _remove
 from claude_sync.util import Fail, check_real_dir, is_remote, printable, redact, run
@@ -439,6 +441,8 @@ def _main(argv: list[str], env: Mapping[str, str]) -> int:
             machineconf.write_machine_tier(repo, host, tier)
         if args.profile and args.profile != host:
             machineconf.write_machine_profile(repo, host, args.profile)
+
+    commands.install_commands(repo, home, env, windows=IS_WINDOWS)
 
     child = {
         **env,

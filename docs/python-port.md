@@ -104,6 +104,7 @@ The Windows job is the only place these run. Before the cutover, check it covers
 - Apply backups: a read-only live file is backed up then replaced, an old backup holding read-only files is pruned, a junction at `~/.claude/.claude-sync-backups` is refused before anything changes, and a backup path over 260 characters (W15).
 - Non-ASCII output redirected to a file or pipe in a legacy code page does not crash the run.
 - `install.cmd --repair` run from a prompt outside the clone.
+- The `claude-sync`, `claude-integration` and `claude-list-disabled` `.cmd` files the installer puts in `%USERPROFILE%\.local\bin` really run from `cmd.exe` and PowerShell (CI only checks their text).
 - The memory folder for a project path with spaces (`C:\Users\John Smith\project` gives `C--Users-John-Smith-project`).
 - `install.cmd` on a Microsoft Store Python: the pip install is refused, retried with `--user`, and the project-path `Create it?` prompt works on a real console (W8).
 - Uppercase and non-ASCII hostnames: an uppercase one is kept as is, a non-ASCII one is refused with `Not a valid hostname`.
