@@ -1,0 +1,48 @@
+---
+name: linux-run
+description: Use when a task needs Linux-only software (a Linux build, a package or tool that is not on this machine, a Docker image, a test suite that needs Linux) and this machine has no Linux of its own. Sends the project to a stateless worker over ssh, runs the command in a throwaway container and brings the output back. Needs LINUX_RUN_HOST set.
+---
+
+# linux-run
+
+Run Linux-only work on a disposable worker. Claude, its memory and its settings stay on this machine; the worker only gets a project directory and a script, and keeps nothing afterwards.
+
+## When to use
+
+- The command needs Linux (a package, a toolchain, a service, a Docker image) and the local OS cannot run it.
+- Not for work that runs locally, and not for anything that needs secrets: the worker has none and gets none. Never put a token or password in a script or file you send.
+
+If `LINUX_RUN_HOST` is not set, say so and stop; do not guess a host. If the user names another Linux host to test on, use that instead.
+
+## How
+
+```bash
+S=~/.agents/skills/linux-run/linux_run.py
+ID=$(python3 $S begin)                       # prints a session id
+python3 $S put "$ID" --src .                 # tracked and untracked-not-ignored files
+python3 $S exec "$ID" -- make test           # runs in `docker run --rm`, output streams back
+python3 $S get "$ID" --dest ./linux-out      # fetch the workdir (build output, logs)
+python3 $S end "$ID"                         # always: removes containers and workdir
+```
+
+On Windows use `py -3` in place of `python3`.
+
+| Option | Default | Effect |
+|---|---|---|
+| `--host` | `$LINUX_RUN_HOST` | Worker ssh alias |
+| `--image` | `$LINUX_RUN_IMAGE`, else `ubuntu:24.04` | Image for `put` and `exec`; must contain `tar` (put) and `sh` (exec) |
+| `--timeout` | `$LINUX_RUN_TIMEOUT`, else 600 | Seconds for `put`, `exec` and `get` |
+| `--backend` | `$LINUX_RUN_BACKEND`, else `static-vm` | Only `static-vm` exists |
+| `exec -f FILE` | | Run a script from a file (`-` for stdin) instead of a command after `--` |
+
+Put options before the verb (`linux_run.py --image debian:12 exec ID -- cmd`); `exec` takes only `-f` after it.
+
+`exec` exits with the command's exit code; ssh's own failure is also 255, so a 255 can be either. `get` has no size limit and `put` holds the archive in memory: keep projects and outputs small. Outside a git tree `put` sends every file except `.git` and warns. The workdir is `/work` in the container and is the only thing it can see.
+
+## Rules
+
+- Always run `end` when done, including after a failure. A crashed session is also removed by the worker's reaper after a number of hours, but do not rely on it.
+- Each `exec` is a fresh container: installs do not carry over, so install and run in the same script. The workdir does carry over between calls.
+- The container has network access; the worker has no secrets. Treat the worker as untrusted for output you bring back: read `get` results before running anything from them.
+- A timeout leaves the container running on the worker until `end` or the reaper removes it. Run `end`.
+- Do not use this to reach other machines, and do not edit the worker's own config; it accepts only the five verbs.

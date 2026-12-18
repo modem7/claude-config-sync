@@ -888,7 +888,7 @@ Neither download is hash-checked. Both are skipped with a message, not an error,
 `dot-claude/settings.json` and `dot-agents/skills/` ship with one person's picks. Prune, replace or ignore them.
 
 - **Plugins:** `frontend-design`, `code-review`, `commit-commands`, `security-guidance`, `docker`, `superpowers` and a few others.
-- **Skills:** `find-skills`, `usage-audit`, `diagram-rules`, `batch-run` and `cleanup` as examples.
+- **Skills:** `find-skills`, `usage-audit`, `diagram-rules`, `batch-run`, `cleanup` and `linux-run` as examples.
 - **Agents:** small subagents, each with a default model that the caller can change to suit the task. Haiku for mechanical checks (`search`, `audit`, `pr-shepherd`, `config-sync-checker`), Sonnet where judgement is needed (`ci-debugger`, `renovate-triage`, `shell-reviewer`, `docs-sync`, `research`, `script-writer`) and Opus for `code-reviewer`. Full reference in [`docs/agents.md`](docs/agents.md). Anything tied to your own setup belongs in a machine profile.
 
 Browse [claudedirectory.org](https://www.claudedirectory.org) and the official plugin listings for more.

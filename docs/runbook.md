@@ -635,6 +635,26 @@ python3 ~/claude-config/scripts/list_disabled.py --json   # same, as JSON
 
 The report compares the registry with the live state and flags mismatches (for example an "off until asked" plugin that is enabled). Anything found disabled, hidden or installed-but-not-enabled that is not in the registry is listed as "Unclassified": decide its bucket and add it to `integrations.json`. It reads `~/.claude/settings.json`, `~/.claude/plugins/installed_plugins.json`, `~/.claude.json` (MCP server names, project paths and transport only; never commands, arguments, environment or URLs), `~/.claude/skills-disabled/`, `~/.claude/agents-disabled/` and the profile `.disabled` markers under `machines/`. It writes nothing. A disabled skill is moved to `~/.claude/skills-disabled/<name>`; move it back to enable it. `scripts/integration.py`, which switches one on or off, keeps `~/.claude.json` at mode 0600 and writes through the shared `claude_sync/safejson.py`.
 
+## Send Linux-only work to a worker (linux-run)
+
+For a machine with no Linux of its own (for example Windows with no WSL distro). Claude, its memory and settings stay on the machine; a disposable Linux worker only runs containers. The `linux-run` skill (`~/.agents/skills/linux-run/linux_run.py`) has five verbs, `begin`, `put`, `exec`, `get` and `end`, over ssh. It is generic: the worker is named only by `LINUX_RUN_HOST`.
+
+The worker needs (the build of that VM is outside this repo):
+
+- An ssh alias for the machine. Give the alias the worker's pinned host key and `StrictHostKeyChecking yes`; the script also passes `BatchMode=yes` and `StrictHostKeyChecking=yes`.
+- The key bound to a forced command that accepts only `begin`, `put ID IMAGE`, `exec ID IMAGE`, `get ID` and `end ID` (an id is 16 hex digits). `put` reads a tar stream on stdin; `exec` reads a shell script on stdin and runs it with `sh -s` in `docker run --rm`.
+- Rootless Docker, no Claude install and no secrets.
+
+To switch it on for one machine, set the alias in that machine's settings override, so only that machine uses it:
+
+```
+claude-sync.sh override add '.env.LINUX_RUN_HOST'
+```
+
+Set `"env": {"LINUX_RUN_HOST": "<alias>"}` in the live `~/.claude/settings.json` first (optional `LINUX_RUN_IMAGE`, `LINUX_RUN_TIMEOUT`, and `LINUX_RUN_BACKEND`, which has only `static-vm`), then run the `override` command. Bash is already allowed by `dot-claude/settings.json`, so no extra permission rule is needed. A new session reads the setting.
+
+Test without a worker: `python -m pytest tests/py/test_linux_run.py`. It uses a fake ssh (`tests/py/fake_worker_ssh.py`) and runs on Windows. The fake cannot show isolation; only a real worker run does.
+
 ## Checks for each machine
 
 The hooks call `~/claude-config/claude-sync.sh`, a shim that runs the Python. On every machine, check:
