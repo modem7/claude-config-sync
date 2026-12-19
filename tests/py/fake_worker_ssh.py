@@ -2,7 +2,8 @@
 
 Called as: fake_worker_ssh.py [-o OPT ...] -- HOST "VERB ARGS". State lives in
 $FAKE_WORKER_ROOT. No shell, no docker: `exec` records the script it was given
-and exits with $FAKE_EXEC_RC. Every call is appended to calls.jsonl.
+and exits with $FAKE_EXEC_RC. `status` prints $FAKE_STATUS (or a healthy default); FAKE_OLD_WORKER makes it an
+unknown verb. Every call is appended to calls.jsonl.
 """
 import json
 import os
@@ -16,8 +17,16 @@ from pathlib import Path
 root = Path(os.environ["FAKE_WORKER_ROOT"])
 argv = sys.argv[1:]
 sep = argv.index("--")
-host, remote = argv[sep + 1], argv[sep + 2]
+host = argv[sep + 1]
 opts = argv[:sep]
+if "-G" in opts:  # `ssh -G HOST`: print the resolved config
+    if os.environ.get("FAKE_G_FAIL"):
+        print("ssh: bad configuration", file=sys.stderr)
+        sys.exit(255)
+    print(f"user worker\nhostname {host}\nport 22\nstricthostkeychecking yes\n"
+          f"userknownhostsfile {root / 'known_hosts'}")
+    sys.exit(0)
+remote = argv[sep + 2]
 words = shlex.split(remote)
 verb, args = words[0], words[1:]
 with (root / "calls.jsonl").open("a") as log:
@@ -50,11 +59,22 @@ elif verb == "exec":
     script = sys.stdin.buffer.read()
     (root / "last-script").write_bytes(script)
     print("ran:", args[1])
+    if len(args) > 2:
+        (root / "last-seconds").write_text(args[2])
     sys.exit(int(os.environ.get("FAKE_EXEC_RC", "0")))
 elif verb == "get":
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         tar.add(workdir(), arcname=".")
 elif verb == "end":
     shutil.rmtree(root / "work" / args[0], ignore_errors=True)
+elif verb == "status" and not os.environ.get("FAKE_OLD_WORKER"):
+    if os.environ.get("FAKE_SSH_ERROR"):  # a failed connection
+        print(os.environ["FAKE_SSH_ERROR"], file=sys.stderr)
+        sys.exit(255)
+    if os.environ.get("FAKE_SLOW"):
+        import time
+        time.sleep(float(os.environ["FAKE_SLOW"]))
+    default = "version=2\nfirstboot=done\ndocker=ok\ndisk_free_mb=20000\nwork_dirs=0\n"
+    print(os.environ.get("FAKE_STATUS", default), end="")
 else:
     die("unknown verb")

@@ -130,6 +130,11 @@
           },
           {
             "type": "command",
+            "command": "[ -n \"$LINUX_RUN_HOST\" ] && [ -f \"$HOME/.agents/skills/linux-run/linux_run.py\" ] && { cd \"$HOME\" && if command -v py >/dev/null 2>&1; then P='py -3'; else P=python3; fi; timeout 5 $P \"$HOME/.agents/skills/linux-run/linux_run.py\" doctor --line --json 2>/dev/null; }; true",
+            "timeout": 8
+          },
+          {
+            "type": "command",
             "command": "\"$HOME/.claude/hooks/disk-space-warn.sh\"",
             "timeout": 5
           }

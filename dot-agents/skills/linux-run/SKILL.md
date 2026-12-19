@@ -23,6 +23,7 @@ python3 $S put "$ID" --src .                 # tracked and untracked-not-ignored
 python3 $S exec "$ID" -- make test           # runs in `docker run --rm`, output streams back
 python3 $S get "$ID" --dest ./linux-out      # fetch the workdir (build output, logs)
 python3 $S end "$ID"                         # always: removes containers and workdir
+python3 $S doctor                            # is the worker set up and healthy? (read-only)
 ```
 
 On Windows use `py -3` in place of `python3`.
@@ -31,7 +32,7 @@ On Windows use `py -3` in place of `python3`.
 |---|---|---|
 | `--host` | `$LINUX_RUN_HOST` | Worker ssh alias |
 | `--image` | `$LINUX_RUN_IMAGE`, else `ubuntu:24.04` | Image for `put` and `exec`; must contain `tar` (put) and `sh` (exec) |
-| `--timeout` | `$LINUX_RUN_TIMEOUT`, else 600 | Seconds for `put`, `exec` and `get` |
+| `--timeout` | `$LINUX_RUN_TIMEOUT`, else 600 | Seconds for `put`, `exec` and `get`. For `exec` it is also sent to the worker as the job limit (at most 7200); the worker kills the container and exits 124 |
 | `--backend` | `$LINUX_RUN_BACKEND`, else `static-vm` | Only `static-vm` exists |
 | `exec -f FILE` | | Run a script from a file (`-` for stdin) instead of a command after `--` |
 
@@ -44,5 +45,7 @@ Put options before the verb (`linux_run.py --image debian:12 exec ID -- cmd`); `
 - Always run `end` when done, including after a failure. A crashed session is also removed by the worker's reaper after a number of hours, but do not rely on it.
 - Each `exec` is a fresh container: installs do not carry over, so install and run in the same script. The workdir does carry over between calls.
 - The container has network access; the worker has no secrets. Treat the worker as untrusted for output you bring back: read `get` results before running anything from them.
-- A timeout leaves the container running on the worker until `end` or the reaper removes it. Run `end`.
-- Do not use this to reach other machines, and do not edit the worker's own config; it accepts only the five verbs.
+- On a current worker an expired `exec` is killed and removed by the worker (exit 124). If the worker itself does not answer, the container may keep running until `end` or the reaper removes it. Run `end`.
+- If a call fails or `LINUX_RUN_HOST` looks wrong, run `doctor` before anything else: it names the failing check. `doctor --line` is the quiet form the SessionStart hook uses.
+- If the task needs a tool that is not installed on this machine, do not install it silently: ask the user whether to install it here or run the task on the worker.
+- Do not use this to reach other machines, and do not edit the worker's own config; it accepts only the five verbs and the read-only `status`.

@@ -26,6 +26,12 @@ If the user mentions a tool you cannot see, or says "you have access to" somethi
 - An MCP server that is defined only at user scope cannot be switched per project by this script; say so and ask the user how to proceed.
 - An entry whose note says it is switched in the app or claude.ai settings cannot be toggled by the script; tell the user to switch it there.
 
+## Linux-only work goes to the worker
+
+This PC may be Windows. When a task needs Linux (a Linux build, a package or tool not installed here, a Docker image, a test suite that needs Linux, a shell script that uses POSIX-only features), use the `linux-run` skill instead of failing or working around it. If a command fails locally only because it needs Linux, retry it through the worker. Do not use it for work that runs fine locally, or for anything that needs a secret or token: the worker has none and must get none. If `LINUX_RUN_HOST` is unset or the worker does not answer, say so and stop; `linux_run.py doctor` shows which check fails. Always run `end` afterwards.
+
+If a task needs a tool that is not installed on this machine, do not install it silently: ask me whether to install it on the PC or to run the task on the worker, where tooling can be installed or changed without affecting the whole system, and follow the answer. Prefer offering the worker when the tool is Linux-native, large, or only needed once.
+
 ## Scratch files and cleanup
 
 Put temporary files (commit messages, PR bodies, intermediate output, test scripts) in the session scratchpad directory, never in the project folder or the repo. If the system prompt gives no scratchpad, use a new `mktemp -d` directory. Use the Write tool and pass the path with `git commit -F` or `gh pr create --body-file`.

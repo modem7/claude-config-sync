@@ -64,7 +64,7 @@ A third `SessionStart` hook runs `claude-sync.sh status --line --json`. It shows
 
 It reads only local state (no fetch, no `gh`, no lock) and takes well under a second. The session's hooks run side by side, so the line describes the state before that session's own sync.
 
-The `cleanup` skill runs on Linux (`cleanup_linux.py`) and Windows (`cleanup_windows.py`). On Linux, a fourth `SessionStart` hook (`dot-claude/hooks/disk-space-warn.sh`) shows one line when a local disk is 80% full or more, pointing to the `cleanup` skill. Below that it shows nothing, and it deletes nothing. Set `CC_DISK_WARN_PCT` (1 to 100) to change the threshold.
+The `cleanup` skill runs on Linux (`cleanup_linux.py`) and Windows (`cleanup_windows.py`). On Linux, a fifth `SessionStart` hook (`dot-claude/hooks/disk-space-warn.sh`; the fourth is the opt-in `linux-run doctor --line` worker check, which runs only when `LINUX_RUN_HOST` is set) shows one line when a local disk is 80% full or more, pointing to the `cleanup` skill. Below that it shows nothing, and it deletes nothing. Set `CC_DISK_WARN_PCT` (1 to 100) to change the threshold.
 
 <details>
 <summary><b>How the status line reaches you and Claude</b></summary>
@@ -888,7 +888,7 @@ Neither download is hash-checked. Both are skipped with a message, not an error,
 `dot-claude/settings.json` and `dot-agents/skills/` ship with one person's picks. Prune, replace or ignore them.
 
 - **Plugins:** `frontend-design`, `code-review`, `commit-commands`, `security-guidance`, `docker`, `superpowers` and a few others.
-- **Skills:** `find-skills`, `usage-audit`, `diagram-rules`, `batch-run`, `cleanup` and `linux-run` as examples.
+- **Skills:** `find-skills`, `usage-audit`, `diagram-rules`, `batch-run`, `cleanup` and `linux-run` (with a `doctor` check, and an opt-in SessionStart worker check when `LINUX_RUN_HOST` is set) as examples.
 - **Agents:** small subagents, each with a default model that the caller can change to suit the task. Haiku for mechanical checks (`search`, `audit`, `pr-shepherd`, `config-sync-checker`), Sonnet where judgement is needed (`ci-debugger`, `renovate-triage`, `shell-reviewer`, `docs-sync`, `research`, `script-writer`) and Opus for `code-reviewer`. Full reference in [`docs/agents.md`](docs/agents.md). Anything tied to your own setup belongs in a machine profile.
 
 Browse [claudedirectory.org](https://www.claudedirectory.org) and the official plugin listings for more.

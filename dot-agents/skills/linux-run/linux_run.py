@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """linux-run: send Linux-only work to a stateless worker over ssh.
 
-Five verbs, one per call; the worker keeps no Claude state:
+Five work verbs, one per call, plus `doctor`; the worker keeps no Claude state:
 
   begin                      allocate a session, print its id
   put ID [--src DIR]         send a directory in (tar over ssh)
   exec ID [--image I] ...    run a script or command in a throwaway container
   get ID --dest DIR          bring the session's workdir back
   end ID                     remove the session's containers and workdir
+  doctor [--line [--json]]   check the setup and the worker's health
 
 The worker is an ssh alias (`--host` or LINUX_RUN_HOST) whose key is bound to a
 forced command that accepts only these verbs: `begin`, `put ID IMAGE`,
-`exec ID IMAGE`, `get ID`, `end ID`. Only the `static-vm` backend exists; the
+`exec ID IMAGE [SECONDS]`, `get ID`, `end ID`, and the read-only `status`. Only the `static-vm` backend exists; the
 backend name is the seam for a per-session Proxmox backend later.
 
 Standard library only. Nothing in this file names a real host.
@@ -21,13 +22,16 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 ID_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -36,6 +40,10 @@ HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@:-]{0,252}$")
 
 DEFAULT_IMAGE = "ubuntu:24.04"
 DEFAULT_TIMEOUT = 600
+MAX_JOB_SECONDS = 7200   # the worker clamps to this too
+EXEC_GRACE = 30          # the client waits this much longer than the worker
+LINE_BUDGET = 5.0        # `doctor --line` total seconds
+LOW_DISK_MB = 2048
 BACKENDS = ("static-vm",)
 
 # The ssh command; tests replace it. LINUX_RUN_SSH may name another binary.
@@ -88,9 +96,12 @@ class StaticVm:
     def __init__(self, host: str):
         self.host = host
 
-    def _argv(self, *remote: str) -> list[str]:
+    def _argv(self, *remote: str, connect: int | None = None) -> list[str]:
         # "--" keeps the host from ever being read as an ssh option.
-        return [*SSH_CMD, *SSH_OPTS, "--", self.host, shlex.join(remote)]
+        opts = SSH_OPTS if connect is None else [
+            f"ConnectTimeout={connect}" if o == "ConnectTimeout=15" else o
+            for o in SSH_OPTS]
+        return [*SSH_CMD, *opts, "--", self.host, shlex.join(remote)]
 
     def begin(self) -> str:
         proc = subprocess.run(self._argv("begin"), capture_output=True,
@@ -113,12 +124,17 @@ class StaticVm:
 
     def exec(self, sid: str, image: str, script: bytes, timeout: int) -> int:
         try:
-            proc = subprocess.run(self._argv("exec", sid, image), input=script,
-                                  timeout=timeout)
+            # The worker enforces SECONDS itself (exit 124, container removed);
+            # the local wait is longer so that answer arrives first. An old
+            # worker ignores the extra word and only the local wait applies.
+            proc = subprocess.run(
+                self._argv("exec", sid, image, str(min(timeout, MAX_JOB_SECONDS))),
+                input=script, timeout=timeout + EXEC_GRACE)
         except subprocess.TimeoutExpired:
             raise Failure(
-                f"exec timed out after {timeout}s; the container may still run "
-                f"on the worker until `end {sid}` or the reaper removes it", 124)
+                f"exec timed out after {timeout}s and the worker did not answer; "
+                f"the container may still run until `end {sid}` or the reaper "
+                f"removes it", 124)
         return proc.returncode
 
     def get(self, sid: str, dest: Path, timeout: int) -> int:
@@ -137,6 +153,209 @@ class StaticVm:
                               text=True, timeout=120)
         if proc.returncode != 0:
             raise Failure(f"end failed: {proc.stderr.strip()}", proc.returncode)
+
+
+STATUS_ENUMS = {"firstboot": {"done", "incomplete"}, "docker": {"ok", "down"},
+                "egress": {"ok", "down"}}
+STATUS_NUMBERS = {"version", "disk_free_mb", "work_dirs"}
+
+
+def clean(text: str, limit: int = 120) -> str:
+    """Printable ASCII only: worker text never reaches a terminal or a model raw."""
+    return "".join(ch if " " <= ch <= "~" else "?" for ch in text)[:limit]
+
+
+def parse_status(text: str) -> dict[str, str]:
+    """Known `key=value` lines from the worker's `status`. The worker is not
+    trusted: unknown keys are dropped and a value outside the expected set or
+    shape becomes `unexpected`, so nothing it sends is echoed."""
+    out: dict[str, str] = {}
+    for raw in text.splitlines():
+        key, eq, value = raw.strip().partition("=")
+        value = value.strip()
+        if not eq:
+            continue
+        if key in STATUS_ENUMS:
+            out[key] = value if value in STATUS_ENUMS[key] else "unexpected"
+        elif key in STATUS_NUMBERS:
+            out[key] = value if re.fullmatch(r"[0-9]{1,12}", value) else "unexpected"
+    return out
+
+
+def health_problems(st: dict[str, str]) -> list[tuple[str, str]]:
+    """(FAIL|warn, text) for a parsed `status`; empty when healthy."""
+    found = []
+    if st.get("firstboot") != "done":
+        found.append(("FAIL", f"first boot is {st.get('firstboot', 'unknown')}: "
+                              "rebuild or re-run first-boot on the worker"))
+    if st.get("docker") != "ok":
+        found.append(("FAIL", f"docker is {st.get('docker', 'unknown')} on the worker"))
+    if st.get("egress") == "down":  # version 3 and later; absent on version 2
+        found.append(("FAIL", "egress rules are not loaded on the worker (exec "
+                              "is refused until they are)"))
+    try:
+        free = int(st["disk_free_mb"])
+        if free < LOW_DISK_MB:
+            found.append(("warn", f"worker disk is low: {free} MB free"))
+    except (KeyError, ValueError):
+        found.append(("warn", "worker status has no usable disk_free_mb"))
+    return found
+
+
+def classify_ssh_failure(stderr: str) -> str:
+    low = stderr.lower()
+    if "host key verification failed" in low or "remote host identification" in low:
+        return "host key not pinned or changed: check known_hosts, do not accept it blindly"
+    if "permission denied" in low or "too many authentication" in low:
+        return "the worker did not accept this machine's key"
+    if "could not resolve" in low:
+        return "the ssh alias or host name does not resolve"
+    if any(t in low for t in ("timed out", "refused", "no route", "unreachable",
+                              "connection closed", "connection reset")):
+        return "the worker is not reachable"
+    return "ssh failed: " + clean((stderr.strip().splitlines() or ["no message"])[-1])
+
+
+def host_pinned(name: str, files: list[str], left) -> bool | None:
+    """Is `name` in one of the known_hosts files? None when ssh-keygen is missing."""
+    keygen = shutil.which("ssh-keygen")
+    if not keygen:
+        return None
+    for kh in files:
+        kh = os.path.expanduser(kh.strip('"'))
+        if not os.path.isfile(kh):
+            continue
+        try:
+            r = subprocess.run([keygen, "-F", name, "-f", kh],
+                               capture_output=True, timeout=left())
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode == 0:
+            return True
+    return False
+
+
+def run_doctor(host: str | None, line: bool, image: str,
+               budget: float | None = None) -> list[tuple[str, str, str]]:
+    """Run the checks in order, stopping at the first one that fails.
+    Returns (state, name, detail) rows; state is ok, warn or FAIL."""
+    rows: list[tuple[str, str, str]] = []
+    end = time.monotonic() + (budget if budget is not None else 120.0)
+
+    def left() -> float:
+        return max(end - time.monotonic(), 0.5)
+
+    def add(state: str, name: str, detail: str = "") -> None:
+        rows.append((state, name, detail))
+
+    if not host:
+        add("FAIL", "host", "LINUX_RUN_HOST is not set (pass --host)")
+        return rows
+    if not HOST_RE.match(host):
+        add("FAIL", "host", f"bad host {host!r}")
+        return rows
+    add("ok", "host", host)
+    try:
+        g = subprocess.run([*SSH_CMD, "-G", "--", host], capture_output=True,
+                           text=True, timeout=left())
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        add("FAIL", "ssh", f"cannot run ssh: {type(exc).__name__}")
+        return rows
+    if g.returncode != 0:
+        add("FAIL", "ssh config", "ssh -G failed: " + clean(g.stderr.strip()))
+        return rows
+    cfg = {}
+    for ln in g.stdout.splitlines():
+        k, _, v = ln.partition(" ")
+        cfg.setdefault(k.lower(), v.strip())
+    add("ok", "ssh config", f"{cfg.get('user', '?')}@{cfg.get('hostname', '?')}")
+    if not line and cfg.get("stricthostkeychecking", "ask") not in ("yes", "true"):
+        add("warn", "host key policy", "alias lacks StrictHostKeyChecking yes "
+            "(linux-run still passes it on the command line)")
+    name = cfg.get("hostkeyalias") or cfg.get("hostname") or host
+    if cfg.get("port", "22") != "22":
+        name = f"[{name}]:{cfg['port']}"
+    pinned = host_pinned(name, (cfg.get("userknownhostsfile") or "").split(), left)
+    if pinned is None:
+        add("warn", "host key", "ssh-keygen not found: not checked directly")
+    elif pinned:
+        add("ok", "host key", "pinned in known_hosts")
+    else:
+        add("FAIL", "host key", f"{name} is not in known_hosts; pin it first "
+            "(compare the fingerprint with the worker's)")
+        return rows
+    backend = StaticVm(host)
+    connect = max(1, min(15, int(left()) - 1)) if line else None
+    try:
+        p = subprocess.run(backend._argv("status", connect=connect),
+                           capture_output=True, text=True, timeout=left())
+    except subprocess.TimeoutExpired:
+        add("FAIL", "worker", "no answer in time")
+        return rows
+    except OSError as exc:
+        add("FAIL", "worker", f"cannot run ssh: {type(exc).__name__}")
+        return rows
+    if p.returncode == 255:
+        why = classify_ssh_failure(p.stderr)
+        if line and why.startswith("ssh failed: "):  # never echo stderr into a hook line
+            why = "ssh failed; run linux-run doctor"
+        add("FAIL", "worker", why)
+        return rows
+    add("ok", "worker", "reachable, key accepted")
+    if p.returncode == 0:
+        st = parse_status(p.stdout)
+        problems = health_problems(st)
+        if not problems:
+            add("ok", "health", ", ".join(f"{k}={v}" for k, v in st.items()))
+        for state, text in problems:
+            add(state, "health", text)
+        return rows
+    if "unknown verb" not in p.stderr.lower():
+        add("FAIL", "health", "status failed; run linux-run doctor" if line
+            else "status failed: " + clean(p.stderr.strip()))
+        return rows
+    if line:  # old worker: reachable and key accepted is all a hook needs
+        return rows
+    add("warn", "health", "old worker without a status verb: probing with a "
+        "throwaway session; rebuild the template to get status")
+    sid = None
+    try:
+        sid = backend.begin()
+        code = backend.exec(sid, image, b"echo linux-run-doctor\n", 90)
+        add("ok" if code == 0 else "FAIL", "probe", f"exec exit {code}")
+    except (Failure, subprocess.TimeoutExpired, OSError) as exc:
+        add("FAIL", "probe", clean(str(exc)))
+    finally:
+        if sid:
+            try:
+                backend.end(sid)
+            except (Failure, subprocess.TimeoutExpired, OSError) as exc:
+                add("warn", "probe", f"end failed: {clean(str(exc))}")
+    return rows
+
+
+def doctor(args: argparse.Namespace) -> int:
+    rows = run_doctor(args.host, args.line, args.image,
+                      LINE_BUDGET if args.line else None)
+    bad = [r for r in rows if r[0] != "ok"]
+    if args.line:
+        if bad:
+            state, name, detail = bad[0]
+            text = f"linux-run worker {clean(args.host or '(unset)', 60)}: {clean(detail)}"
+            print(hook_json(text) if args.json else text)
+        return 0 if not any(r[0] == "FAIL" for r in rows) else 1
+    for state, name, detail in rows:
+        print(f"{state:<4}  {name:<16} {detail}".rstrip())
+    return 1 if any(r[0] == "FAIL" for r in rows) else 0
+
+
+def hook_json(line: str) -> str:
+    """The line as one SessionStart hook object, ASCII only."""
+    return json.dumps({
+        "systemMessage": line,
+        "hookSpecificOutput": {"hookEventName": "SessionStart",
+                               "additionalContext": line},
+    })
 
 
 def make_backend(name: str, host: str) -> StaticVm:
@@ -233,6 +452,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dest", required=True, help="local directory to extract into")
     s = sub.add_parser("end", help="remove the session")
     s.add_argument("id")
+    s = sub.add_parser("doctor", help="check the setup and the worker's health")
+    s.add_argument("--line", action="store_true",
+                   help="silent when healthy, else one line; 5 s budget")
+    s.add_argument("--json", action="store_true",
+                   help="with --line: print the line as a SessionStart hook object")
     return p
 
 
@@ -247,6 +471,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.timeout < 1:
             raise Failure("--timeout must be at least 1")
+        if args.verb == "doctor":
+            return doctor(args)
         backend = make_backend(args.backend, args.host)
         if args.verb == "begin":
             print(backend.begin())
