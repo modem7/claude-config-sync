@@ -56,7 +56,17 @@ The model in the table is each agent's default. The caller passes `model` (and `
 1. Write it in `dot-claude/agents/` if it is generic, or `machines/<profile>/agents/` if it names your own hosts, repos or paths.
 2. Check the published tree for personal strings before opening the PR.
 3. A profile agent with the same name replaces the shared one on that machine. Keep the two in step when you change either.
-4. Add a row to the table above and update `README.public.md` if the model or purpose changes. `docs/doc-map.md` lists every other doc to touch, and `docs-sync` checks it.
+4. Before keeping it, check it earns its place (next section).
+5. Add a row to the table above and update `README.public.md` if the model or purpose changes. `docs/doc-map.md` lists every other doc to touch, and `docs-sync` checks it.
+
+## Keeping a skill or agent: does it earn its place?
+
+Applies to a new skill or agent and to a change to an existing one. Borrowed from the evaluation loop in [darwin-skill](https://github.com/alchaincyf/darwin-skill) (MIT), without installing it.
+
+1. **Test against the bare model.** Pick a few real tasks the skill or agent is for. Run each with it and without it, and compare the actual outputs. If the bare model already does the job, the skill adds nothing: do not add it. If the skill makes the result worse, remove it. Judge outputs, not how thorough the `SKILL.md` text reads, because a complete-looking document does not predict a real gain.
+2. **On a tie, keep the shorter version.** Keep a change only if it is strictly better, or equal and shorter. Lean skills beat exhaustive ones.
+
+How to check, in a few minutes: write down three to five real tasks, run each with and without the skill (a fresh session, or a subagent with and without the skill's text), and note in the PR which tasks improved, which did not and which got worse. For a change, run the same tasks on the old and new text.
 
 ## Standing request to use subagents
 
