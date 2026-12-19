@@ -400,6 +400,16 @@ def test_host_pinned_reads_known_hosts(tmp_path, monkeypatch):
     assert lr.host_pinned("h", [str(tmp_path / "none")], lambda: 1) is False
 
 
+def test_native_path_turns_git_bash_drive_paths_into_windows_paths(monkeypatch):
+    monkeypatch.setattr(lr.os, "name", "nt")
+    assert lr.native_path("/c/Users/a/.ssh/known_hosts") == "C:/Users/a/.ssh/known_hosts"
+    assert lr.native_path("/d") == "D:/"
+    assert lr.native_path("C:/Users/a/known_hosts") == "C:/Users/a/known_hosts"
+    assert lr.native_path("/etc/ssh/known_hosts") == "/etc/ssh/known_hosts"
+    monkeypatch.setattr(lr.os, "name", "posix")
+    assert lr.native_path("/c/Users/a") == "/c/Users/a"
+
+
 @pytest.mark.parametrize("message,text", [
     ("host@h: Permission denied (publickey).", "did not accept"),
     ("Host key verification failed.", "host key"),

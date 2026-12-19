@@ -214,13 +214,22 @@ def classify_ssh_failure(stderr: str) -> str:
     return "ssh failed: " + clean((stderr.strip().splitlines() or ["no message"])[-1])
 
 
+def native_path(kh: str) -> str:
+    """A known_hosts path as this Python can open it. The ssh in Git Bash prints
+    `/c/Users/...`, which Windows Python cannot open: turn it into `C:/Users/...`."""
+    m = re.fullmatch(r"/([A-Za-z])(/.*)?", kh)
+    if os.name == "nt" and m:
+        return f"{m.group(1).upper()}:{m.group(2) or '/'}"
+    return kh
+
+
 def host_pinned(name: str, files: list[str], left) -> bool | None:
     """Is `name` in one of the known_hosts files? None when ssh-keygen is missing."""
     keygen = shutil.which("ssh-keygen")
     if not keygen:
         return None
     for kh in files:
-        kh = os.path.expanduser(kh.strip('"'))
+        kh = native_path(os.path.expanduser(kh.strip('"')))
         if not os.path.isfile(kh):
             continue
         try:
