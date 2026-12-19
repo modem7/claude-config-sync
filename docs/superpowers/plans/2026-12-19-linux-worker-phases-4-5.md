@@ -60,7 +60,7 @@ One static worker is shared by every session, so a hostile job could affect the 
 1. Clone time. Is about 2 minutes per `begin` acceptable? Alternative: a warm pool of one pre-cloned VM, replaced after use.
 2. How does the client learn a new VM's host key without trusting the first connection? Options: guest-agent file read, cloud-init writes the key to a Proxmox-visible place, or a per-template key shared by all clones (weaker).
 3. Where does the API token live on the PC, and who rotates it? Default: a file path in the machine's env, mode 600.
-4. Network: which VLAN or firewall group the clones join (the egress rules in the template already drop LAN traffic for the worker user; the VM-level firewall is the stronger layer).
+4. Network: which VLAN or firewall group the clones join (the worker no longer filters egress, so LAN containment is the VM-level Proxmox or UniFi firewall's job).
 5. Does it replace `static-vm` or sit beside it? Default: beside, chosen by `--backend`.
 6. Terraform versus the API: the repo does not apply Terraform without a go-ahead; the API path avoids a state file but needs the token.
 

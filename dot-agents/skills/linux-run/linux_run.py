@@ -155,8 +155,9 @@ class StaticVm:
             raise Failure(f"end failed: {proc.stderr.strip()}", proc.returncode)
 
 
-STATUS_ENUMS = {"firstboot": {"done", "incomplete"}, "docker": {"ok", "down"},
-                "egress": {"ok", "down"}}
+# `egress` (version 3 workers) is deliberately not listed: the worker no longer
+# restricts the LAN, so it is dropped like any unknown key and never a failure.
+STATUS_ENUMS = {"firstboot": {"done", "incomplete"}, "docker": {"ok", "down"}}
 STATUS_NUMBERS = {"version", "disk_free_mb", "work_dirs"}
 
 
@@ -190,9 +191,6 @@ def health_problems(st: dict[str, str]) -> list[tuple[str, str]]:
                               "rebuild or re-run first-boot on the worker"))
     if st.get("docker") != "ok":
         found.append(("FAIL", f"docker is {st.get('docker', 'unknown')} on the worker"))
-    if st.get("egress") == "down":  # version 3 and later; absent on version 2
-        found.append(("FAIL", "egress rules are not loaded on the worker (exec "
-                              "is refused until they are)"))
     try:
         free = int(st["disk_free_mb"])
         if free < LOW_DISK_MB:

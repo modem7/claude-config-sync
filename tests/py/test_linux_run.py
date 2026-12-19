@@ -304,7 +304,6 @@ def test_doctor_line_is_silent_when_healthy(worker, pinned, capfd):
 
 @pytest.mark.parametrize("status,text", [
     ("version=2\nfirstboot=incomplete\ndocker=ok\ndisk_free_mb=9000\nwork_dirs=0\n", "first boot"),
-    ("version=3\nfirstboot=done\negress=down\ndocker=ok\ndisk_free_mb=9000\nwork_dirs=0\n", "egress rules"),
     ("version=2\nfirstboot=done\ndocker=down\ndisk_free_mb=9000\nwork_dirs=0\n", "docker is down"),
 ])
 def test_doctor_unhealthy_worker(worker, pinned, monkeypatch, capfd, status, text):
@@ -315,10 +314,14 @@ def test_doctor_unhealthy_worker(worker, pinned, monkeypatch, capfd, status, tex
     assert code == 1 and out.count("\n") == 1 and text in out
 
 
-def test_doctor_accepts_version_3_with_egress_ok(worker, pinned, monkeypatch, capfd):
-    monkeypatch.setenv("FAKE_STATUS", "version=3\nfirstboot=done\negress=ok\ndocker=ok\ndisk_free_mb=9000\nwork_dirs=0\n")
+@pytest.mark.parametrize("egress", ["", "egress=off\n", "egress=ok\n", "egress=down\n", "egress=junk\n"])
+def test_doctor_ignores_the_egress_key(worker, pinned, monkeypatch, capfd, egress):
+    """The worker no longer restricts the LAN: any egress value, or none, is healthy."""
+    monkeypatch.setenv("FAKE_STATUS", f"version=3\nfirstboot=done\n{egress}docker=ok\ndisk_free_mb=9000\nwork_dirs=0\n")
     code, out, _ = run(capfd, "doctor")
-    assert code == 0 and "egress=ok" in out and "FAIL" not in out
+    assert code == 0 and "FAIL" not in out and "egress" not in out and "unexpected" not in out
+    code, out, _ = run(capfd, "doctor", "--line")
+    assert (code, out) == (0, "")
 
 
 def test_worker_output_is_never_echoed(worker, pinned, monkeypatch, capfd):

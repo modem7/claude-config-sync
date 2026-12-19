@@ -44,7 +44,7 @@ Put options before the verb (`linux_run.py --image debian:12 exec ID -- cmd`); `
 
 - Always run `end` when done, including after a failure. A crashed session is also removed by the worker's reaper after a number of hours, but do not rely on it.
 - Each `exec` is a fresh container: installs do not carry over, so install and run in the same script. The workdir does carry over between calls.
-- The container has network access; the worker has no secrets. Treat the worker as untrusted for output you bring back: read `get` results before running anything from them.
+- The container has network access, the LAN included: the worker does not filter it. Keeping jobs off the LAN is a Proxmox or UniFi firewall decision, not something this skill enforces. The worker has no secrets. Treat the worker as untrusted for output you bring back: read `get` results before running anything from them.
 - On a current worker an expired `exec` is killed and removed by the worker (exit 124). If the worker itself does not answer, the container may keep running until `end` or the reaper removes it. Run `end`.
 - If a call fails or `LINUX_RUN_HOST` looks wrong, run `doctor` before anything else: it names the failing check. `doctor --line` is the quiet form the SessionStart hook uses.
 - If the task needs a tool that is not installed on this machine, do not install it silently: ask the user whether to install it here or run the task on the worker.

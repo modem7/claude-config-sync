@@ -642,8 +642,9 @@ For a machine with no Linux of its own (for example Windows with no WSL distro).
 The worker needs (the build of that VM is outside this repo):
 
 - An ssh alias for the machine. Give the alias the worker's pinned host key and `StrictHostKeyChecking yes`; the script also passes `BatchMode=yes` and `StrictHostKeyChecking=yes`.
-- The key bound to a forced command that accepts only `begin`, `put ID IMAGE`, `exec ID IMAGE [SECONDS]`, `get ID`, `end ID` and `status` (an id is 16 hex digits). `put` reads a tar stream on stdin; `exec` reads a shell script on stdin and runs it with `sh -s` in `docker run --rm`, killing it after SECONDS (default 600, at most 7200) with exit 124. `status` takes no arguments, changes nothing and prints `key=value` lines: `version`, `firstboot` (`done` or `incomplete`), `egress` (`ok` or `down`, version 3 and later), `docker` (`ok` or `down`), `disk_free_mb` and `work_dirs`.
+- The key bound to a forced command that accepts only `begin`, `put ID IMAGE`, `exec ID IMAGE [SECONDS]`, `get ID`, `end ID` and `status` (an id is 16 hex digits). `put` reads a tar stream on stdin; `exec` reads a shell script on stdin and runs it with `sh -s` in `docker run --rm`, killing it after SECONDS (default 600, at most 7200) with exit 124. `status` takes no arguments, changes nothing and prints `key=value` lines: `version`, `firstboot` (`done` or `incomplete`), `docker` (`ok` or `down`), `disk_free_mb` and `work_dirs`.
 - Rootless Docker, no Claude install and no secrets.
+- No egress filtering is assumed: containers can reach the internet and the LAN (for example a CrowdSec LAPI). Whether to contain them is a Proxmox or UniFi firewall decision on the worker VM, outside this repo. `doctor` ignores an `egress` line in `status` (a worker built with the old nftables rules may still send `egress=ok` or `down`; it is never a failure on the client).
 
 To switch it on for one machine, set the alias in that machine's settings override, so only that machine uses it:
 
@@ -659,7 +660,7 @@ Check the setup and the worker with `doctor`:
 py -3 ~/.agents/skills/linux-run/linux_run.py doctor
 ```
 
-It checks, in order, that `LINUX_RUN_HOST` is set, that the ssh alias resolves (`ssh -G`), that the host key is pinned in `known_hosts`, that the worker answers and accepts the key (`BatchMode`), and that `status` reports `firstboot=done`, `docker=ok`, no `egress=down` and at least 2048 MB free (less is a warning). It prints one `ok`, `warn` or `FAIL` row per check, stops at the first failure and exits 1 on a `FAIL`. Against a worker with no `status` verb it falls back to a throwaway session (`begin`, `exec` of an echo, `end`) and warns that the worker is old. `doctor --line` is the quiet form: nothing and exit 0 when healthy, otherwise one line, within 5 s; with `--json` that line is a SessionStart hook object.
+It checks, in order, that `LINUX_RUN_HOST` is set, that the ssh alias resolves (`ssh -G`), that the host key is pinned in `known_hosts`, that the worker answers and accepts the key (`BatchMode`), and that `status` reports `firstboot=done`, `docker=ok` and at least 2048 MB free (less is a warning). It prints one `ok`, `warn` or `FAIL` row per check, stops at the first failure and exits 1 on a `FAIL`. Against a worker with no `status` verb it falls back to a throwaway session (`begin`, `exec` of an echo, `end`) and warns that the worker is old. `doctor --line` is the quiet form: nothing and exit 0 when healthy, otherwise one line, within 5 s; with `--json` that line is a SessionStart hook object.
 
 A SessionStart hook in `dot-claude/settings.json` runs `doctor --line --json` only when `LINUX_RUN_HOST` is set, with an inner `timeout 5` (the hook's own timeout is 8 s), and always exits 0, so a down worker shows one line and never blocks a session. It is separate from the `status --line` hook, which reads only local state.
 
