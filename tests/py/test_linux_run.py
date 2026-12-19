@@ -304,6 +304,8 @@ def test_doctor_line_is_silent_when_healthy(worker, pinned, capfd):
 
 @pytest.mark.parametrize("status,text", [
     ("version=2\nfirstboot=incomplete\ndocker=ok\ndisk_free_mb=9000\nwork_dirs=0\n", "first boot"),
+    ("version=4\nfirstboot=running\ndocker=ok\ndisk_free_mb=9000\nwork_dirs=0\n", "still running"),
+    ("version=4\nfirstboot=failed\ndocker=ok\ndisk_free_mb=9000\nwork_dirs=0\n", "first boot is failed"),
     ("version=2\nfirstboot=done\ndocker=down\ndisk_free_mb=9000\nwork_dirs=0\n", "docker is down"),
 ])
 def test_doctor_unhealthy_worker(worker, pinned, monkeypatch, capfd, status, text):

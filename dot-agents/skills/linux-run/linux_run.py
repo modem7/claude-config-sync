@@ -157,7 +157,7 @@ class StaticVm:
 
 # `egress` (version 3 workers) is deliberately not listed: the worker no longer
 # restricts the LAN, so it is dropped like any unknown key and never a failure.
-STATUS_ENUMS = {"firstboot": {"done", "incomplete"}, "docker": {"ok", "down"}}
+STATUS_ENUMS = {"firstboot": {"done", "incomplete", "running", "failed"}, "docker": {"ok", "down"}}
 STATUS_NUMBERS = {"version", "disk_free_mb", "work_dirs"}
 
 
@@ -186,7 +186,10 @@ def parse_status(text: str) -> dict[str, str]:
 def health_problems(st: dict[str, str]) -> list[tuple[str, str]]:
     """(FAIL|warn, text) for a parsed `status`; empty when healthy."""
     found = []
-    if st.get("firstboot") != "done":
+    if st.get("firstboot") == "running":
+        found.append(("FAIL", "first boot is still running (about 2 minutes): "
+                              "wait for it to finish and do not reboot the worker"))
+    elif st.get("firstboot") != "done":
         found.append(("FAIL", f"first boot is {st.get('firstboot', 'unknown')}: "
                               "rebuild or re-run first-boot on the worker"))
     if st.get("docker") != "ok":

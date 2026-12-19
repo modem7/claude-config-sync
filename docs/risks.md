@@ -76,6 +76,7 @@ Things that can go wrong in this sync tool, why, and what guards against each. R
 ## Known gaps
 
 - `linux-run`: the per-job limit is enforced by the worker, so it needs a worker built with the `exec ID IMAGE SECONDS` form. An older worker ignores the extra word; a hung `exec` there stays until `end` or the reaper (hours) removes it, and the client timeout only stops waiting. `doctor` reports an old worker (no `status` verb). Row 69.
+- `linux-run`: `ssh -tt HOST begin` creates a work directory even though the worker's terminal guard exists, because the `restrict` key makes sshd refuse the pty first and the forced command never sees a terminal. Only a hand-typed `-t` does this (the client uses `RequestTTY=no`); the worker's reaper removes it after some hours. A fresh clone also reports `firstboot=running` for about 2 minutes, during which `doctor` fails on purpose and the worker must not be rebooted (a rebooted first boot is not re-run). Checked on a rebuilt worker, 19 December 2026.
 - One-command setup, as run on 9 December 2026 in throwaway containers (no guard or test yet):
   - `get.sh` on Ubuntu 24.04 and Fedora 45 was run up to the GitHub login with real tools, and through the installer only with a stand-in `gh` and a local stand-in for the GitHub repo.
   - In those installer runs on the `full` tier, pip failed with "Permission denied" for a normal user, yet the exit code was 0 and `doctor` reported healthy.

@@ -642,8 +642,10 @@ For a machine with no Linux of its own (for example Windows with no WSL distro).
 The worker needs (the build of that VM is outside this repo):
 
 - An ssh alias for the machine. Give the alias the worker's pinned host key and `StrictHostKeyChecking yes`; the script also passes `BatchMode=yes` and `StrictHostKeyChecking=yes`.
-- The key bound to a forced command that accepts only `begin`, `put ID IMAGE`, `exec ID IMAGE [SECONDS]`, `get ID`, `end ID` and `status` (an id is 16 hex digits). `put` reads a tar stream on stdin; `exec` reads a shell script on stdin and runs it with `sh -s` in `docker run --rm`, killing it after SECONDS (default 600, at most 7200) with exit 124. `status` takes no arguments, changes nothing and prints `key=value` lines: `version`, `firstboot` (`done` or `incomplete`), `docker` (`ok` or `down`), `disk_free_mb` and `work_dirs`.
+- The key bound to a forced command that accepts only `begin`, `put ID IMAGE`, `exec ID IMAGE [SECONDS]`, `get ID`, `end ID` and `status` (an id is 16 hex digits). `put` reads a tar stream on stdin; `exec` reads a shell script on stdin and runs it with `sh -s` in `docker run --rm`, killing it after SECONDS (default 600, at most 7200) with exit 124. `status` takes no arguments, changes nothing and prints `key=value` lines: `version`, `firstboot` (`done`, `incomplete`, `running` or `failed`), `docker` (`ok` or `down`), `disk_free_mb` and `work_dirs`.
 - Rootless Docker, no Claude install and no secrets.
+- A first boot that takes about 2 minutes on a fresh clone and is not re-run if interrupted, so do not reboot a new clone until `status` says `firstboot=done` (`running` while it works, `failed` if it stopped; the template shows a notice at the console and ssh login meanwhile).
+- `ssh -tt HOST begin` is not refused. The `restrict` key makes sshd refuse the pty ("PTY allocation request failed"), so the forced command never sees a terminal and `begin` still creates a work directory nobody receives the id of. The client never uses `-t` (`RequestTTY=no`), so this only affects a hand-typed command; the id is not reliably shown, so `status` `work_dirs` just counts one more; the worker owner can clear it, or the worker's reaper removes it after some hours.
 - No egress filtering is assumed: containers can reach the internet and the LAN (for example a CrowdSec LAPI). Whether to contain them is a Proxmox or UniFi firewall decision on the worker VM, outside this repo. `doctor` ignores an `egress` line in `status` (a worker built with the old nftables rules may still send `egress=ok` or `down`; it is never a failure on the client).
 
 To switch it on for one machine, set the alias in that machine's settings override, so only that machine uses it:
@@ -664,7 +666,7 @@ It checks, in order, that `LINUX_RUN_HOST` is set, that the ssh alias resolves (
 
 A SessionStart hook in `dot-claude/settings.json` runs `doctor --line --json` only when `LINUX_RUN_HOST` is set, with an inner `timeout 5` (the hook's own timeout is 8 s), and always exits 0, so a down worker shows one line and never blocks a session. It is separate from the `status --line` hook, which reads only local state.
 
-To rebuild a worker after a template change, rebuild the template and clone it again; `doctor` shows what is still wrong (an incomplete first boot, Docker down).
+To rebuild a worker after a template change, rebuild the template and clone it again; `doctor` shows what is still wrong (a first boot that is running, incomplete or failed, Docker down).
 
 Test without a worker: `python -m pytest tests/py/test_linux_run.py`. It uses a fake ssh (`tests/py/fake_worker_ssh.py`) and runs on Windows. The fake cannot show isolation; only a real worker run does.
 
