@@ -31,7 +31,7 @@ On Windows use `py -3` in place of `python3`.
 | Option | Default | Effect |
 |---|---|---|
 | `--host` | `$LINUX_RUN_HOST` | Worker ssh alias |
-| `--image` | `$LINUX_RUN_IMAGE`, else `ubuntu:24.04` | Image for `put` and `exec`; must contain `tar` (put) and `sh` (exec) |
+| `--image` | `$LINUX_RUN_IMAGE`, else `ubuntu:24.04` | Image for `put` and `exec`; must contain `tar` (put) and `sh` (exec). The bare default has almost no tools: point `LINUX_RUN_IMAGE` at a job image with your toolchain |
 | `--timeout` | `$LINUX_RUN_TIMEOUT`, else 600 | Seconds for `put`, `exec` and `get`. For `exec` it is also sent to the worker as the job limit (at most 7200); the worker kills the container and exits 124 |
 | `--backend` | `$LINUX_RUN_BACKEND`, else `static-vm` | Only `static-vm` exists |
 | `exec -f FILE` | | Run a script from a file (`-` for stdin) instead of a command after `--` |
@@ -43,7 +43,7 @@ Put options before the verb (`linux_run.py --image debian:12 exec ID -- cmd`); `
 ## Rules
 
 - Always run `end` when done, including after a failure. A crashed session is also removed by the worker's reaper after a number of hours, but do not rely on it.
-- Each `exec` is a fresh container: installs do not carry over, so install and run in the same script. The workdir does carry over between calls.
+- Each `exec` is a fresh container and runs with no capabilities, so `apt-get install` does not work (downloads succeed, then `dpkg` fails on packages that need `chown`). Do not try to install system packages in a job: use an image that already has the tools, and add a missing one to that image. A tool with a plain binary or user-space installer (for example `uv` or `pip` into a venv) can still be installed in the same script. The workdir carries over between calls.
 - The container has network access, the LAN included: the worker does not filter it. Keeping jobs off the LAN is a Proxmox or UniFi firewall decision, not something this skill enforces. The worker has no secrets. Treat the worker as untrusted for output you bring back: read `get` results before running anything from them.
 - On a current worker an expired `exec` is killed and removed by the worker (exit 124). If the worker itself does not answer, the container may keep running until `end` or the reaper removes it. Run `end`.
 - If a call fails or `LINUX_RUN_HOST` looks wrong, run `doctor` before anything else: it names the failing check. `doctor --line` is the quiet form the SessionStart hook uses.

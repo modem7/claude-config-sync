@@ -654,7 +654,7 @@ To switch it on for one machine, set the alias in that machine's settings overri
 claude-sync.sh override add '.env.LINUX_RUN_HOST'
 ```
 
-Set `"env": {"LINUX_RUN_HOST": "<alias>"}` in the live `~/.claude/settings.json` first (optional `LINUX_RUN_IMAGE`, `LINUX_RUN_TIMEOUT`, and `LINUX_RUN_BACKEND`, which has only `static-vm`), then run the `override` command. Bash is already allowed by `dot-claude/settings.json`, so no extra permission rule is needed. A new session reads the setting.
+Set `"env": {"LINUX_RUN_HOST": "<alias>"}` in the live `~/.claude/settings.json` first (`LINUX_RUN_IMAGE` is optional but you want it: the default `ubuntu:24.04` has almost no tools, and jobs run with no capabilities, so nothing can be installed with apt at job time. Build or pick a job image that has your toolchain and point `LINUX_RUN_IMAGE` at it; it must be public, because the worker holds no registry credentials. Also optional: `LINUX_RUN_TIMEOUT`, and `LINUX_RUN_BACKEND`, which has only `static-vm`), then run the `override` command. Bash is already allowed by `dot-claude/settings.json`, so no extra permission rule is needed. A new session reads the setting.
 
 Check the setup and the worker with `doctor`:
 
