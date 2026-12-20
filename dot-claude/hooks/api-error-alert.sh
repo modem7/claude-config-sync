@@ -1,7 +1,9 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/lib-json.sh" 2>/dev/null || { echo "$(basename "$0"): lib-json.sh missing, check skipped" >&2; exit 0; }
 INPUT=$(cat)
-REASON=$(printf '%s' "$INPUT" | jq -r '.stop_reason // "unknown"' 2>/dev/null)
-HOOK_EVENT=$(printf '%s' "$INPUT" | jq -r '.hook_event_name // ""' 2>/dev/null)
+REASON=$(json_get stop_reason "$INPUT")
+if [[ -z "$REASON" ]] && json_valid "$INPUT"; then REASON=unknown; fi
+HOOK_EVENT=$(json_get hook_event_name "$INPUT")
 if [[ "$REASON" == "user" || "$REASON" == "normal" || -z "$REASON" ]]; then
     exit 0
 fi

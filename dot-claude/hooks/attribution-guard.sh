@@ -31,26 +31,27 @@
 #   - Writes without attribution text
 #
 # FAILURE MODE:
-#   jq missing or input not parseable: warn on stderr, exit 0.
+#   neither jq nor python, or input not parseable: warn on stderr, exit 0.
 # ================================================================
 
 set -uo pipefail
 set +x
 
-if ! command -v jq >/dev/null 2>&1; then
-    echo "attribution-guard: jq not found, check skipped" >&2
+. "$(dirname "${BASH_SOURCE[0]}")/lib-json.sh" || { echo "BLOCKED: $(basename "$0") cannot load lib-json.sh, so it cannot read the command. Run claude-sync.sh sync or restore dot-claude/hooks/lib-json.sh." >&2; exit 2; }
+
+if json_tools_missing; then
     exit 0
 fi
 
 INPUT=$(cat)
 
-if ! jq -e . >/dev/null 2>&1 <<<"$INPUT"; then
+if ! json_valid "$INPUT"; then
     echo "attribution-guard: hook input is not valid JSON, check skipped" >&2
     exit 0
 fi
 
-COMMAND=$(jq -r '.tool_input.command // empty' 2>/dev/null <<<"$INPUT")
-HOOK_CWD=$(jq -r '.cwd // empty' 2>/dev/null <<<"$INPUT")
+COMMAND=$(json_get tool_input.command "$INPUT")
+HOOK_CWD=$(json_get cwd "$INPUT")
 
 if [[ -z "$COMMAND" ]]; then
     exit 0

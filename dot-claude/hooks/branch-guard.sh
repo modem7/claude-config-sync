@@ -54,8 +54,9 @@
 set -euo pipefail
 set +x
 
+. "$(dirname "${BASH_SOURCE[0]}")/lib-json.sh" || { echo "BLOCKED: $(basename "$0") cannot load lib-json.sh, so it cannot read the command. Run claude-sync.sh sync or restore dot-claude/hooks/lib-json.sh." >&2; exit 2; }
 INPUT=$(cat)
-COMMAND=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null) || COMMAND=""
+COMMAND=$(json_get tool_input.command "$INPUT")
 
 if [[ -z "$COMMAND" ]]; then
     exit 0

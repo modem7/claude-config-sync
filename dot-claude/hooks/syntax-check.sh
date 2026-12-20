@@ -11,7 +11,7 @@
 #   .py    — python -m py_compile
 #   .sh    — bash -n
 #   .bash  — bash -n
-#   .json  — jq empty
+#   .json  — jq empty (or Python's json when jq is missing)
 #   .yaml  — python3 yaml.safe_load (if PyYAML installed)
 #   .yml   — python3 yaml.safe_load (if PyYAML installed)
 #   .js    — node --check (if node installed)
@@ -33,8 +33,9 @@
 #   context window and frustration.
 # ================================================================
 
+. "$(dirname "${BASH_SOURCE[0]}")/lib-json.sh" 2>/dev/null || { echo "$(basename "$0"): lib-json.sh missing, check skipped" >&2; exit 0; }
 INPUT=$(cat)
-FILE_PATH=$(printf '%s' "$INPUT" | jq -r '.tool_input.file_path // empty' 2>/dev/null)
+FILE_PATH=$(json_get tool_input.file_path "$INPUT")
 
 # No file path = nothing to check
 if [[ -z "$FILE_PATH" || ! -f "$FILE_PATH" ]]; then
@@ -59,12 +60,9 @@ case "$EXT" in
         fi
         ;;
     json)
-        if command -v jq &>/dev/null; then
-            if jq empty "$FILE_PATH" 2>&1; then
-                :
-            else
-                echo "SYNTAX ERROR (JSON): $FILE_PATH" >&2
-            fi
+        if ! JSON_ERR=$(json_file_valid "$FILE_PATH"); then
+            echo "SYNTAX ERROR (JSON): $FILE_PATH" >&2
+            [[ -n "$JSON_ERR" ]] && printf '%s\n' "$JSON_ERR" | tail -1 >&2
         fi
         ;;
     yaml|yml)

@@ -39,8 +39,9 @@
 #     the command was modified (so it doesn't override other hooks)
 # ================================================================
 
+. "$(dirname "${BASH_SOURCE[0]}")/lib-json.sh" 2>/dev/null || { echo "$(basename "$0"): lib-json.sh missing, check skipped" >&2; exit 0; }
 INPUT=$(cat)
-COMMAND=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)
+COMMAND=$(json_get tool_input.command "$INPUT")
 
 if [[ -z "$COMMAND" ]]; then
     exit 0
@@ -67,11 +68,4 @@ fi
 # Return cleaned command via hookSpecificOutput
 # permissionDecision is not set — let the normal permission flow handle it
 # We only modify the input so the permission matcher sees the real command
-jq -n --arg cmd "$CLEAN" '{
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse",
-    updatedInput: {
-      command: $cmd
-    }
-  }
-}'
+json_updated_command "$CLEAN"

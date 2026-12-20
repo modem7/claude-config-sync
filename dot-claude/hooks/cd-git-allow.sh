@@ -33,8 +33,9 @@
 #   - cd /path && git checkout (could discard changes)
 # ================================================================
 
+. "$(dirname "${BASH_SOURCE[0]}")/lib-json.sh" 2>/dev/null || { echo "$(basename "$0"): lib-json.sh missing, check skipped" >&2; exit 0; }
 INPUT=$(cat)
-COMMAND=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)
+COMMAND=$(json_get tool_input.command "$INPUT")
 
 if [[ -z "$COMMAND" ]]; then
     exit 0
@@ -53,13 +54,7 @@ SAFE_GIT="log diff status branch show rev-parse tag remote stash-list describe n
 
 for safe in $SAFE_GIT; do
     if [[ "$GIT_CMD" == "$safe" ]]; then
-        jq -n '{
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse",
-            permissionDecision: "allow",
-            permissionDecisionReason: "cd+git compound auto-approved (read-only git operation)"
-          }
-        }'
+        json_allow "cd+git compound auto-approved (read-only git operation)"
         exit 0
     fi
 done
