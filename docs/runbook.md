@@ -522,6 +522,14 @@ Keep the tool surface small, because every tool definition costs tokens each ses
 - It ends with one summary line. Warnings are not issues and never change the exit code. If the file is missing or not valid JSON it prints one "MCP check skipped" line.
 - `doctor` writes nothing. Literal credentials stay in `~/.claude.json` on this machine; to move one out, put it in an environment variable and use `${VAR}`.
 
+**Claude Desktop profiles.** Desktop keeps its servers in `claude_desktop_config.json`, one per profile, not in `~/.claude.json`. `claude_sync/desktopmcp.py` handles them on the same `MCP_SYNC` switch (full tier). Profiles: the default data dirs under the home next to `~/.claude`, and, only for the real home, the `DESKTOP_PROFILES=` entries in `machines/<hostname>.conf` (`;` separated, a data dir or the file) and the `--user-data-dir` of running `claude.exe` processes (Windows, found through `Get-CimInstance`; a failure just finds none). A profile whose Desktop was never started has no file and is left alone.
+
+- Repo leg: capture and apply use the `mcpsync` code with `mcp/desktop-servers.json`, so the same skips apply (literal credential, registry bucket, `machines` list, non-bare command).
+- Local leg, after apply: any server another profile on this machine has and this one lacks is added, except those the registry excludes or lists for other machines. A literal credential does not stop it, since nothing leaves the machine. Names already present are never replaced or deleted, so a changed server is not pushed to a profile that has its own copy: edit it in each profile.
+- Desktop rewrites its file while running: the write is atomic and retried if the file changed underneath; restart Desktop to see a new server.
+- `doctor` prints "MCP servers in Claude Desktop profiles" with the repo status and `WARNING: Desktop MCP server ...: literal credential in ...` (place only, never the value).
+- Not covered: previews (`--dry-run`, `status`, `diff`) never touch Desktop files; they work on a throwaway home that has none.
+
 **Turning sync off.** Sync is on by default. Add `MCP_SYNC=off` to `machines/<hostname>.conf` to opt a machine out (remove the line to turn it back on). Full tier only: with `TIER=basic`, or with `MCP_SYNC=off`, sync never opens `~/.claude.json`. Run `doctor` on a new machine to see what would sync before its first `sync`.
 
 - Capture reads only the top-level `mcpServers` of `~/.claude.json` (never `projects.*` or any other key) and merges the servers that pass the checks below into `mcp/servers.json` in the repo (live wins a name clash; nothing is removed from the repo file). The file is private: `mcp/` is in `PRIVATE_TOP_LEVEL`, so the public mirror refuses it.

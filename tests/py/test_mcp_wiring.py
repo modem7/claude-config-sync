@@ -380,3 +380,31 @@ def test_bad_mcp_sync_value_fails_before_anything_changes(world):
     assert "Not a valid MCP_SYNC value in machines/host-a.conf" in out
     assert claude_json(a).read_bytes() == before
     assert not gitflow.applied_commit_stamp(a.ctx()).exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="default Desktop dirs are one profile on Windows")
+def test_desktop_profiles_sync_without_a_secret_reaching_the_repo(world):
+    import sys
+
+    from claude_sync import desktopmcp
+
+    seed(world, servers={"shared": SHARED})
+    a = world.machine("a", pull=False)
+    write_live(a, {})
+    home = a.claude.parent
+    assert gitflow.desktop_profiles(gitflow.SyncCtx(
+        repo=a.repo, claude_home=a.claude, agents_home=a.claude.parent / ".agents", hostname=a.host,
+    )) == []
+    base = desktopmcp.standard_dirs(home, sys.platform)[-1]
+    base.mkdir(parents=True)
+    secret = {"command": "npx", "args": ["x"], "env": {"API_TOKEN": PW}}
+    cfg = base / desktopmcp.CONFIG_NAME
+    cfg.write_text(json.dumps({"theme": "dark", "mcpServers": {"ha": secret, "tool": GOOD}}), encoding="utf-8")
+
+    out = world.ok(a, "sync")
+    assert PW not in out
+    repo_file = json.loads((a.repo / mcpsync.DESKTOP_REPO_FILE).read_text(encoding="utf-8"))
+    assert repo_file["mcpServers"] == {"tool": GOOD}
+    assert PW not in (a.repo / mcpsync.DESKTOP_REPO_FILE).read_text(encoding="utf-8")
+    data = json.loads(cfg.read_text(encoding="utf-8"))
+    assert data["theme"] == "dark" and data["mcpServers"]["ha"] == secret

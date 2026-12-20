@@ -30,6 +30,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 
 from claude_sync import (
+    desktopmcp,
     gitflow,
     machineconf,
     mcpdoctor,
@@ -144,6 +145,8 @@ def do_doctor(
     # Report only too: MCP warnings are never an ISSUE (literal secrets in
     # ~/.claude.json are normal), and the check reads, never writes.
     for line in mcpdoctor.mcp_report(ctx):
+        print(line)
+    for line in desktopmcp.desktop_report(ctx):
         print(line)
 
     # Report only as well: a secret-scan hit is a WARNING, never an ISSUE,

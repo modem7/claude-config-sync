@@ -220,3 +220,12 @@ def test_write_machine_plugins_keeps_other_lines_and_off_removes_the_line(tmp_pa
     machineconf.write_machine_plugins(tmp_path, "host-a", False)
     assert conf.read_bytes() == original + b"\n"
     assert machineconf.read_machine_plugins(tmp_path, "host-a") is False
+
+
+def test_desktop_profiles_are_read_from_the_conf_and_default_to_none(tmp_path):
+    assert machineconf.read_machine_desktop_profiles(tmp_path, "host-a") == []
+    write_machine_conf(tmp_path, "host-a", "/p")
+    assert machineconf.read_machine_desktop_profiles(tmp_path, "host-a") == []
+    conf = machine_conf_path(tmp_path, "host-a")
+    conf.write_bytes(b"PRIMARY_PROJECT_PATH=/p\nDESKTOP_PROFILES= /a/one ; /b/two;;\r\n")
+    assert machineconf.read_machine_desktop_profiles(tmp_path, "host-a") == ["/a/one", "/b/two"]

@@ -42,6 +42,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from claude_sync import (
+    desktopmcp,
     machineconf,
     mcpsync,
     overlay,
@@ -303,6 +304,21 @@ def plugins_auto_enabled(ctx: SyncCtx) -> bool:
 def claude_json_path(ctx: SyncCtx) -> Path:
     """~/.claude.json: next to CLAUDE_HOME, not inside it."""
     return ctx.claude_home.parent / ".claude.json"
+
+
+def desktop_profiles(ctx: SyncCtx) -> list[Path]:
+    """The claude_desktop_config.json files this machine has: default dirs
+    under the home next to CLAUDE_HOME, plus (only when that is the real home,
+    never a test's or a preview's) the conf's DESKTOP_PROFILES entries and the
+    running --user-data-dir profiles on Windows."""
+    home = ctx.claude_home.parent
+    try:
+        real = home.resolve() == Path.home().resolve()
+    except (OSError, RuntimeError):
+        real = False
+    explicit = machineconf.read_machine_desktop_profiles(ctx.repo, ctx.hostname) if real else []
+    scan = desktopmcp.running_profile_dirs if real and sys.platform == "win32" else None
+    return desktopmcp.discover(home, sys.platform, explicit, scan=scan)
 
 
 def mcp_backups_root(ctx: SyncCtx) -> Path:
@@ -1106,12 +1122,14 @@ def live_matches_commit(ctx: SyncCtx, sha: str, memory_dir: Path | None) -> bool
             (applied / d).mkdir(parents=True, exist_ok=True)
         if mcp is not None:
             _canonical_mcp_file(applied / mcpsync.REPO_FILE)
+            _canonical_mcp_file(applied / mcpsync.DESKTOP_REPO_FILE)
         shutil.copytree(applied, live, symlinks=True)
         profile.profile_capture(
             live, ctx.claude_home, ctx.agents_home, memory_dir, current_profile(ctx)
         )
         if mcp is not None:
             mcpsync.capture(claude_json_path(ctx), live, mcp, _quiet)
+            desktopmcp.capture_all(desktop_profiles(ctx), live, mcp, _quiet)
         stamp = applied_override_stamp(ctx)
         shared = applied / "dot-claude" / "settings.json"
         if stamp.is_file() and shared.is_file():
@@ -1126,7 +1144,10 @@ def live_matches_commit(ctx: SyncCtx, sha: str, memory_dir: Path | None) -> bool
 
 # Everything in the clone that capture writes or apply reads. memory/ is
 # added by synced_paths_differ. A new synced location must be listed here.
-_SYNCED_PATHS = ("dot-claude", "dot-agents", "machines", mcpsync.REPO_FILE, "integrations.json")
+_SYNCED_PATHS = (
+    "dot-claude", "dot-agents", "machines", mcpsync.REPO_FILE, mcpsync.DESKTOP_REPO_FILE,
+    "integrations.json",
+)
 
 
 def synced_paths_differ(ctx: SyncCtx, a: str, b: str, memory: bool) -> bool:
@@ -1388,7 +1409,7 @@ def _merge_one(
             merged = _merge_json(*parsed)
         except _JsonConflict:
             return "the same keys changed here and in the repo"
-        if rel == mcpsync.REPO_FILE and isinstance(merged, dict) and set(merged) == {"mcpServers"}:
+        if rel in (mcpsync.REPO_FILE, mcpsync.DESKTOP_REPO_FILE) and isinstance(merged, dict) and set(merged) == {"mcpServers"}:
             return mcpsync.render_repo(merged["mcpServers"]), exe
         return overlay.dump_json(merged), exe
     out = _merge_text(ctx, s.data, e.data, w.data, scratch, union=rel == "memory/MEMORY.md")
@@ -1801,6 +1822,7 @@ def do_capture_and_commit(ctx: SyncCtx) -> bool:
 
             if mcp is not None:
                 mcpsync.capture(claude_json_path(ctx), ctx.repo, mcp, mcpsync.default_say)
+                desktopmcp.capture_all(desktop_profiles(ctx), ctx.repo, mcp, mcpsync.default_say)
             if merging:
                 merge = _merge_moved_paths(
                     ctx, plan.base, effective_commit(ctx), mode == MEMORY_ON
@@ -1905,6 +1927,7 @@ def _capture_roots(ctx: SyncCtx) -> list[str]:
         f"machines/{current_profile(ctx)}",
         f"machines/{profile.POOL}",  # a pooled skill's edits go back here
         mcpsync.REPO_FILE,
+        mcpsync.DESKTOP_REPO_FILE,
     )
     return [f":(literal){r}" for r in roots]
 
@@ -2228,6 +2251,9 @@ def apply_local_config(
     if mcp is not None:
         mcpsync.apply(
             claude_json_path(ctx), ctx.repo, mcp, mcp_backups_root(ctx), mcpsync.default_say
+        )
+        desktopmcp.apply_all(
+            desktop_profiles(ctx), ctx.repo, mcp, mcp_backups_root(ctx), mcpsync.default_say
         )
     profile.profile_apply(ctx.repo, ctx.claude_home, ctx.agents_home, prof)
     tracked, disabled = skilllinks.tracked_skills(ctx.repo, profile.profile_dir(ctx.repo, prof))

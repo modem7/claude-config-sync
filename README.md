@@ -525,7 +525,7 @@ On Windows `~` means `%USERPROFILE%`.
 `rules/`, `commands/` and `keybindings.json` are shared by every machine; profiles do not cover them. A machine without them skips them on capture, so the repo copy is kept.
 They are synced but are not part of this template: the public mirror never ships the maintainer's copies, so your repo starts without them.
 
-**Never synced:** `.credentials.json`, `~/.claude.json` (except the merge of its `mcpServers` key, on by default and off with `MCP_SYNC=off`, see [MCP servers (opt-in sync)](#mcp-servers-opt-in-sync)), plugin caches, and any session, task or security state.
+**Never synced:** `.credentials.json`, `~/.claude.json` (except the merge of its `mcpServers` key, on by default and off with `MCP_SYNC=off`, see [MCP servers (opt-in sync)](#mcp-servers-opt-in-sync)), Claude Desktop's `claude_desktop_config.json` (only its `mcpServers`, through the private `mcp/desktop-servers.json`; servers with a secret stay on the machine), plugin caches, and any session, task or security state.
 
 ### Apply backups
 
@@ -568,9 +568,10 @@ Pick one with `install.sh --tier basic` on a new machine, or change it later wit
 
 Switching never deletes anything. Going to `basic` leaves `memory/` in the repo and the local memory folder exactly as they are, and keeps installed tools. Going back to `full` merges memory in without deleting: the repo's copy wins a same-named file (the local one is kept under `~/.claude/.claude-sync-memory-backup/`), and the next sync adds this machine's own memory files to its PR. On `basic`, `doctor` warns if `settings.json` enables an agent-memory plugin, since its Python packages are not installed.
 
-Two other optional lines in the same file:
+Three other optional lines in the same file:
 
 - **`MCP_SYNC=off`** turns the MCP server sync off for a machine (it is on by default, full tier only). See [MCP servers (opt-in sync)](#mcp-servers-opt-in-sync).
+- **`DESKTOP_PROFILES=dir;dir`** names extra Claude Desktop profiles (a data dir or its `claude_desktop_config.json`) for the MCP sync, on top of the default dirs and the running `--user-data-dir` profiles. Edit it by hand. See [Claude Desktop profiles](#claude-desktop-profiles).
 - **`PLUGINS=full`** (or `claude-sync.sh machine NAME plugins full`): `sync`, `pull` and `remote` run the same install as `remote --plugins` (`doctor install-plugins`) with `--yes` after every apply, quietly when nothing is missing, so every plugin `settings.json` enables is installed without a command. It installs nothing else, a failure only prints a warning (the config is already applied), and the default is `off`. Because the list comes from a synced file, turn it on only for machines whose config repo you trust.
 
 ## Per-machine tweaks
@@ -670,6 +671,14 @@ A server is skipped, with one line naming the server and the place (never the va
 - has a `command` that is not a bare program name (a path, a `~` form or a Windows file name ending `.cmd`, `.exe`, `.bat`, `.ps1` or `.com`).
 
 See `docs/runbook.md`, "MCP servers (opt-in sync)".
+
+#### Claude Desktop profiles
+
+The same switch (`MCP_SYNC`) covers Claude Desktop's `claude_desktop_config.json`, one file per profile: the app's data dir under `Claude-Data` or `%APPDATA%\Claude` on Windows, `~/Library/Application Support/Claude` on macOS, `~/.config/Claude` on Linux, plus any `--user-data-dir` profile found among the running Claude processes (Windows) and any dir or file listed in `DESKTOP_PROFILES=a;b` in `machines/<hostname>.conf`. Only each file's `mcpServers` changes, after a backup.
+
+- **Between machines:** servers that pass the same checks as above travel through the private `mcp/desktop-servers.json`. It is separate from `mcp/servers.json`, so Desktop-only and Claude Code servers stay apart.
+- **Between profiles on one machine:** a server missing from a profile is copied in from another profile, including one that holds a secret (such as a webhook URL), because that copy never leaves the machine: not the repo, the PR, the log or the public mirror. A server a profile already has is never replaced or deleted.
+- `doctor` lists each profile's servers and warns about literal credentials, naming the place only.
 
 ## Claude Code on the web (remote sessions)
 

@@ -29,6 +29,7 @@ from claude_sync import mcpdoctor, safejson
 from claude_sync.util import printable
 
 REPO_FILE = "mcp/servers.json"
+DESKTOP_REPO_FILE = "mcp/desktop-servers.json"
 LIVE_LABEL = "~/.claude.json"
 EXCLUDE_BUCKETS = ("off_until_asked", "uninstalled")
 WINDOWS_SUFFIXES = (".cmd", ".exe", ".bat", ".ps1", ".com")
@@ -172,18 +173,23 @@ def _write_bytes(path: Path, data: bytes) -> None:
             os.unlink(tmp)
 
 
-def capture(claude_json: Path, repo: Path, policy: Policy, say: Say) -> bool:
-    """Copy eligible live user-scope servers into REPO_FILE. True if written."""
+def capture(
+    claude_json: Path, repo: Path, policy: Policy, say: Say,
+    *, repo_file: str = REPO_FILE, label: str = LIVE_LABEL,
+) -> bool:
+    """Copy eligible live user-scope servers into repo_file. True if written."""
     try:
-        return _capture(claude_json, repo, policy, say)
+        return _capture(claude_json, repo, policy, say, repo_file, label)
     except Exception:  # noqa: BLE001 - must not abort sync or print a value
         say("mcp: capture skipped: internal error")
         return False
 
 
-def _capture(claude_json: Path, repo: Path, policy: Policy, say: Say) -> bool:
+def _capture(
+    claude_json: Path, repo: Path, policy: Policy, say: Say, repo_file: str, label: str,
+) -> bool:
     try:
-        data, _meta = safejson.read_json_with_meta(claude_json, LIVE_LABEL)
+        data, _meta = safejson.read_json_with_meta(claude_json, label)
     except safejson.NotFound:
         return False
     except safejson.SafeJsonError as exc:
@@ -194,11 +200,11 @@ def _capture(claude_json: Path, repo: Path, policy: Policy, say: Say) -> bool:
         return False
     eligible, skipped = classify(live, policy)
     _say_skipped(skipped, say)
-    target = repo / REPO_FILE
+    target = repo / repo_file
     try:
         found = _read_repo(target)
     except _Malformed as exc:
-        say(f"mcp: capture skipped: {REPO_FILE} {exc}, left unchanged")
+        say(f"mcp: capture skipped: {repo_file} {exc}, left unchanged")
         return False
     if found is None:
         if not eligible:
@@ -212,25 +218,31 @@ def _capture(claude_json: Path, repo: Path, policy: Policy, say: Say) -> bool:
     try:
         _write_bytes(target, new)
     except OSError as exc:
-        say(f"mcp: capture failed: cannot write {REPO_FILE}: {exc.__class__.__name__}")
+        say(f"mcp: capture failed: cannot write {repo_file}: {exc.__class__.__name__}")
         return False
     return True
 
 
-def apply(claude_json: Path, repo: Path, policy: Policy, backup_dir: Path, say: Say) -> bool:
+def apply(
+    claude_json: Path, repo: Path, policy: Policy, backup_dir: Path, say: Say,
+    *, repo_file: str = REPO_FILE, label: str = LIVE_LABEL,
+) -> bool:
     """Add or update eligible repo servers in the live file. True if written."""
     try:
-        return _apply(claude_json, repo, policy, backup_dir, say)
+        return _apply(claude_json, repo, policy, backup_dir, say, repo_file, label)
     except Exception:  # noqa: BLE001 - must not abort sync or print a value
         say("mcp: apply skipped: internal error")
         return False
 
 
-def _apply(claude_json: Path, repo: Path, policy: Policy, backup_dir: Path, say: Say) -> bool:
+def _apply(
+    claude_json: Path, repo: Path, policy: Policy, backup_dir: Path, say: Say,
+    repo_file: str, label: str,
+) -> bool:
     try:
-        found = _read_repo(repo / REPO_FILE)
+        found = _read_repo(repo / repo_file)
     except _Malformed as exc:
-        say(f"mcp: apply skipped: {REPO_FILE} {exc}")
+        say(f"mcp: apply skipped: {repo_file} {exc}")
         return False
     if found is None:
         return False
@@ -239,19 +251,19 @@ def _apply(claude_json: Path, repo: Path, policy: Policy, backup_dir: Path, say:
     held: set[str] = set()
     for _attempt in range(ATTEMPTS):
         try:
-            data, meta = safejson.read_json_with_meta(claude_json, LIVE_LABEL)
+            data, meta = safejson.read_json_with_meta(claude_json, label)
         except safejson.NotFound:
-            say(f"mcp: apply skipped: {LIVE_LABEL} not found, not created")
+            say(f"mcp: apply skipped: {label} not found, not created")
             return False
         except safejson.SafeJsonError as exc:
             say(f"mcp: apply skipped: {exc}")
             return False
         if not isinstance(data, dict):
-            say(f"mcp: apply skipped: {LIVE_LABEL} is not a JSON object, left unchanged")
+            say(f"mcp: apply skipped: {label} is not a JSON object, left unchanged")
             return False
         live = data.get("mcpServers", {})
         if not isinstance(live, dict):
-            say(f"mcp: apply skipped: mcpServers in {LIVE_LABEL} is not an object, left unchanged")
+            say(f"mcp: apply skipped: mcpServers in {label} is not an object, left unchanged")
             return False
         _live_ok, refused = classify(live, policy)
         clash = [(n, why) for n, why in refused if n in eligible]
@@ -275,5 +287,5 @@ def _apply(claude_json: Path, repo: Path, policy: Policy, backup_dir: Path, say:
         except OSError as exc:
             say(f"mcp: apply failed: {exc.__class__.__name__}")
             return False
-    say(f"mcp: apply skipped: {LIVE_LABEL} kept changing, try again")
+    say(f"mcp: apply skipped: {label} kept changing, try again")
     return False

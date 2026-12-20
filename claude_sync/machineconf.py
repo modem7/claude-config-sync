@@ -4,7 +4,9 @@ The file maps a hostname to the local project
 whose memory dir is synced, optionally to the machine profile it follows
 (PROFILE=), optionally to its sync tier (TIER=basic|full; no line means
 full), and optionally sets whether it syncs user-scope MCP servers
-(MCP_SYNC=on|off; no line means on, see claude_sync/mcpsync.py), and
+(MCP_SYNC=on|off; no line means on, see claude_sync/mcpsync.py), optionally
+lists extra Claude Desktop profiles (DESKTOP_PROFILES=dir;dir, see
+claude_sync/desktopmcp.py), and
 optionally to installing the plugins its settings.json enables after each
 sync, pull or remote (PLUGINS=full|off; no line means off). Files are
 handled as bytes so lines this code does not know survive intact.
@@ -32,6 +34,7 @@ _PROFILE_KEY = b"PROFILE="
 _TIER_KEY = b"TIER="
 _MCP_SYNC_KEY = b"MCP_SYNC="
 _PLUGINS_KEY = b"PLUGINS="
+_DESKTOP_KEY = b"DESKTOP_PROFILES="
 
 # basic: CLAUDE.md, settings.json, agents, hooks, skills (and profiles and
 # overrides). full: basic plus the primary project's memory folder and the
@@ -205,3 +208,10 @@ def read_machine_plugins(repo: Path, hostname: str) -> bool:
 def write_machine_plugins(repo: Path, hostname: str, on: bool) -> None:
     """Set PLUGINS=full, or remove the line for off (the default). Other lines stay."""
     _set_line(repo, hostname, _PLUGINS_KEY, PLUGINS_FULL if on else "")
+
+
+def read_machine_desktop_profiles(repo: Path, hostname: str) -> list[str]:
+    """Extra Claude Desktop profiles from DESKTOP_PROFILES= (a data dir or a
+    claude_desktop_config.json path, separated by ';'). No conf or line: []."""
+    value = _value(repo, hostname, _DESKTOP_KEY) or ""
+    return [v.strip() for v in value.split(";") if v.strip()]
