@@ -20,6 +20,8 @@ Skip it for a single short command, for anything that edits or deletes, and when
 python3 ~/.agents/skills/batch-run/batch.py [options] -- 'git status -sb' -- 'git log --oneline -5' -- 'gh pr list --state all --limit 5'
 ```
 
+On Windows each command runs through `cmd /c`, not bash: no `for`/`while` loops, `$(...)`, `xargs` or `/c/...` paths. Use plain commands (`git`, `gh`, `docker`) and filter with their own flags. Check the `exit` in each header and re-run a failed command on its own.
+
 Or put one command per line in a file (a line may be `label=>command`) and pass `-f FILE`; use the scratchpad for the file.
 
 | Option | Default | Effect |
@@ -36,8 +38,7 @@ Each command prints a header `== [i] label (exit N, secs) ==` followed by its tr
 
 ## Tips
 
-- Filter in the command itself when you know what you want (`| grep -E 'ERROR|FAIL'`, `jq '.items[].name'`); the script trims whatever is left.
-- Start narrow. If a header shows `... N more lines omitted` and you need them, re-run only that command with a larger `--max-lines` or a better filter.
+- Filter in the command when you know what you want (`--jq`, `--json`, `grep`); the script trims the rest. If a header shows `... N more lines omitted`, re-run only that command with a larger `--max-lines`.
 - Do not put secrets on the command line.
 
 ## Safety
