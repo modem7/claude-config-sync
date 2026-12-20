@@ -729,9 +729,11 @@ class _Session:
             shutil.copy2(self.real_claude_json, self.claude_json)
 
     def _mcp_may_be_on(self) -> bool:
-        """MCP_SYNC=on (or a value the real run would fail on) in this
-        machine's conf in the working tree, on origin's default branch or
-        on a sync branch: only then is ~/.claude.json copied."""
+        """Everything but an explicit MCP_SYNC=off in this machine's conf
+        (the default is on): only then is ~/.claude.json copied. The conf
+        is read from the working tree, origin's default branch and the sync
+        branches; any of them without an off line (or without a conf)
+        counts as on."""
         rel = f"machines/{self.host}.conf"
         texts = []
         conf = self.repo / rel
@@ -745,13 +747,16 @@ class _Session:
             shown = run(["git", "-C", str(self.repo), "show", f"{ref}:{rel}"])
             if shown.returncode == 0:
                 texts.append(shown.stdout.encode())
+        if not texts:
+            return True
         for data in texts:
+            value = ""
             for line in data.split(b"\n"):
                 if line.startswith(b"MCP_SYNC="):
                     value = line[len(b"MCP_SYNC="):].strip().decode("utf-8", "replace")
-                    if value not in ("", machineconf.MCP_SYNC_OFF):
-                        return True
                     break
+            if value != machineconf.MCP_SYNC_OFF:
+                return True
         return False
 
     # snapshots

@@ -126,22 +126,22 @@ def test_posix_keeps_a_drive_like_path_as_stored(tmp_path, monkeypatch):
 # ── MCP_SYNC= ────────────────────────────────────────────────────────────
 
 
-def test_mcp_sync_is_off_without_a_conf_a_line_a_value_or_with_off(tmp_path):
-    assert machineconf.read_machine_mcp_sync(tmp_path, "host-a") is False
+def test_mcp_sync_is_on_without_a_conf_a_line_a_value_or_with_on(tmp_path):
+    assert machineconf.read_machine_mcp_sync(tmp_path, "host-a") is True
     write_machine_conf(tmp_path, "host-a", "/p")
-    assert machineconf.read_machine_mcp_sync(tmp_path, "host-a") is False
+    assert machineconf.read_machine_mcp_sync(tmp_path, "host-a") is True
     conf = machine_conf_path(tmp_path, "host-a")
-    for line in (b"MCP_SYNC=\n", b"MCP_SYNC=off\n", b"MCP_SYNC=  \n", b"MCP_SYNC=off\r\n"):
-        conf.write_bytes(b"PRIMARY_PROJECT_PATH=/p\n" + line)
-        assert machineconf.read_machine_mcp_sync(tmp_path, "host-a") is False, line
-
-
-def test_mcp_sync_is_on_only_for_on(tmp_path):
-    conf = machine_conf_path(tmp_path, "host-a")
-    conf.parent.mkdir(parents=True)
-    for line in (b"MCP_SYNC=on\n", b"MCP_SYNC= on \n", b"MCP_SYNC=on\r\n"):
+    for line in (b"MCP_SYNC=\n", b"MCP_SYNC=on\n", b"MCP_SYNC=  \n", b"MCP_SYNC= on \n", b"MCP_SYNC=on\r\n"):
         conf.write_bytes(b"PRIMARY_PROJECT_PATH=/p\n" + line)
         assert machineconf.read_machine_mcp_sync(tmp_path, "host-a") is True, line
+
+
+def test_mcp_sync_is_off_only_for_off(tmp_path):
+    conf = machine_conf_path(tmp_path, "host-a")
+    conf.parent.mkdir(parents=True)
+    for line in (b"MCP_SYNC=off\n", b"MCP_SYNC= off \n", b"MCP_SYNC=off\r\n"):
+        conf.write_bytes(b"PRIMARY_PROJECT_PATH=/p\n" + line)
+        assert machineconf.read_machine_mcp_sync(tmp_path, "host-a") is False, line
 
 
 @pytest.mark.parametrize("bad", ["On", "yes", "true", "1", "on off"])
@@ -156,20 +156,20 @@ def test_an_unknown_mcp_sync_value_is_a_clear_fail(tmp_path, bad):
     assert str(conf) in err.value.hint
 
 
-def test_write_machine_mcp_sync_keeps_other_lines_and_off_removes_the_line(tmp_path):
+def test_write_machine_mcp_sync_keeps_other_lines_and_on_removes_the_line(tmp_path):
     conf = machine_conf_path(tmp_path, "host-a")
     conf.parent.mkdir(parents=True)
     original = b"# note \xff\nPRIMARY_PROJECT_PATH=/p\nTIER=full\nEXTRA=1"
     conf.write_bytes(original)
-    machineconf.write_machine_mcp_sync(tmp_path, "host-a", True)
-    assert conf.read_bytes() == original + b"\nMCP_SYNC=on\n"
-    machineconf.write_machine_mcp_sync(tmp_path, "host-a", True)
-    assert conf.read_bytes().count(b"MCP_SYNC=") == 1
-    assert machineconf.read_machine_mcp_sync(tmp_path, "host-a") is True
-    assert read_primary_project_path(tmp_path, "host-a") == "/p"
     machineconf.write_machine_mcp_sync(tmp_path, "host-a", False)
-    assert conf.read_bytes() == original + b"\n"
+    assert conf.read_bytes() == original + b"\nMCP_SYNC=off\n"
+    machineconf.write_machine_mcp_sync(tmp_path, "host-a", False)
+    assert conf.read_bytes().count(b"MCP_SYNC=") == 1
     assert machineconf.read_machine_mcp_sync(tmp_path, "host-a") is False
+    assert read_primary_project_path(tmp_path, "host-a") == "/p"
+    machineconf.write_machine_mcp_sync(tmp_path, "host-a", True)
+    assert conf.read_bytes() == original + b"\n"
+    assert machineconf.read_machine_mcp_sync(tmp_path, "host-a") is True
 
 
 # ── PLUGINS= ─────────────────────────────────────────────────────────────

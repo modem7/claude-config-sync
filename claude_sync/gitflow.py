@@ -279,14 +279,14 @@ def backups_root(ctx: SyncCtx) -> Path:
 
 
 # ── MCP servers (opt-in) ─────────────────────────────────────────────────
-# MCP_SYNC=on in the conf, on the full tier, syncs the user-scope servers in
-# ~/.claude.json through mcp/servers.json (claude_sync/mcpsync.py). Off, the
-# file is never opened. Each step works the plan out before it changes
+# On the full tier, unless the conf says MCP_SYNC=off, sync merges the
+# user-scope servers in ~/.claude.json through mcp/servers.json
+# (claude_sync/mcpsync.py). Off, the file is never opened. Each step works the plan out before it changes
 # anything, so a bad MCP_SYNC= value fails with nothing touched.
 
 
 def mcp_sync_enabled(ctx: SyncCtx) -> bool:
-    """MCP_SYNC=on and not the basic tier. Read afresh each time. Fail for
+    """Not MCP_SYNC=off and not the basic tier. Read afresh each time. Fail for
     a bad MCP_SYNC= or TIER= value."""
     if not machineconf.read_machine_mcp_sync(ctx.repo, ctx.hostname):
         return False

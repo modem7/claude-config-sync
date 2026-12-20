@@ -522,7 +522,7 @@ Keep the tool surface small, because every tool definition costs tokens each ses
 - It ends with one summary line. Warnings are not issues and never change the exit code. If the file is missing or not valid JSON it prints one "MCP check skipped" line.
 - `doctor` writes nothing. Literal credentials stay in `~/.claude.json` on this machine; to move one out, put it in an environment variable and use `${VAR}`.
 
-**Turning sync on.** Add `MCP_SYNC=on` to `machines/<hostname>.conf` (remove the line to turn it off). Full tier only: with `TIER=basic`, or without the line, sync never opens `~/.claude.json`. Do not turn it on for a machine you have not looked at with `doctor` first.
+**Turning sync off.** Sync is on by default. Add `MCP_SYNC=off` to `machines/<hostname>.conf` to opt a machine out (remove the line to turn it back on). Full tier only: with `TIER=basic`, or with `MCP_SYNC=off`, sync never opens `~/.claude.json`. Run `doctor` on a new machine to see what would sync before its first `sync`.
 
 - Capture reads only the top-level `mcpServers` of `~/.claude.json` (never `projects.*` or any other key) and merges the servers that pass the checks below into `mcp/servers.json` in the repo (live wins a name clash; nothing is removed from the repo file). The file is private: `mcp/` is in `PRIVATE_TOP_LEVEL`, so the public mirror refuses it.
 - Apply merges the repo's servers into the live `mcpServers`. Every live server stays: refused ones, per-machine ones and ones the repo lacks. If a live entry of the same name would itself be refused (a literal token, a Windows path), it is kept as it is. Only `mcpServers` changes; every other key keeps its value and order.

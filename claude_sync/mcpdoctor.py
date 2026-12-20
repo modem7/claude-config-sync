@@ -9,8 +9,8 @@ Never prints a server's command, args, env values, url or headers: a
 warning names only where the credential is (env KEY, header KEY, arg #N
 counted from 1, or url). Nothing here is an ISSUE and nothing changes the
 exit code. Each user-scope server also gets a sync status from the same
-mcpsync.classify() that sync uses; they sync only with MCP_SYNC=on in
-machines/<host>.conf on the full tier. Doctor itself only reports.
+mcpsync.classify() that sync uses; they sync on the full tier unless
+MCP_SYNC=off is in machines/<host>.conf. Doctor itself only reports.
 """
 
 from __future__ import annotations
@@ -375,7 +375,7 @@ def _report(ctx: SyncCtx) -> list[str]:
     conf = f"machines/{printable(ctx.hostname)}.conf"
     headline = (
         "MCP servers in ~/.claude.json (doctor only reports and changes nothing;"
-        f" user-scope servers sync only with MCP_SYNC=on in {conf}, full tier):"
+        f" user-scope servers sync on the full tier unless MCP_SYNC=off in {conf}):"
     )
     lines = [headline]
     if registry is None:

@@ -3,8 +3,8 @@
 The file maps a hostname to the local project
 whose memory dir is synced, optionally to the machine profile it follows
 (PROFILE=), optionally to its sync tier (TIER=basic|full; no line means
-full), and optionally opts it in to syncing user-scope MCP servers
-(MCP_SYNC=on|off; no line means off, see claude_sync/mcpsync.py), and
+full), and optionally sets whether it syncs user-scope MCP servers
+(MCP_SYNC=on|off; no line means on, see claude_sync/mcpsync.py), and
 optionally to installing the plugins its settings.json enables after each
 sync, pull or remote (PLUGINS=full|off; no line means off). Files are
 handled as bytes so lines this code does not know survive intact.
@@ -41,7 +41,7 @@ TIER_FULL = "full"
 TIERS = (TIER_BASIC, TIER_FULL)
 DEFAULT_TIER = TIER_FULL
 
-# MCP_SYNC=on opts a machine in to syncing its user-scope MCP servers.
+# MCP_SYNC=off opts a machine out of syncing its user-scope MCP servers (the default is on).
 MCP_SYNC_ON = "on"
 MCP_SYNC_OFF = "off"
 
@@ -166,24 +166,24 @@ def write_machine_tier(repo: Path, hostname: str, tier: str) -> None:
 
 
 def read_machine_mcp_sync(repo: Path, hostname: str) -> bool:
-    """True only for MCP_SYNC=on. No conf, no line, an empty value or 'off'
-    is False. Fail for any other value."""
+    """False only for MCP_SYNC=off. No conf, no line, an empty value or 'on'
+    is True (the default is on). Fail for any other value."""
     value = (_value(repo, hostname, _MCP_SYNC_KEY) or "").strip()
-    if value == MCP_SYNC_ON:
+    if value in ("", MCP_SYNC_ON):
         return True
-    if value in ("", MCP_SYNC_OFF):
+    if value == MCP_SYNC_OFF:
         return False
     shown = value.encode("unicode_escape").decode("ascii")
     raise Fail(
         f"Not a valid MCP_SYNC value in machines/{hostname}.conf: '{shown}'.",
         hint=f"  Set the MCP_SYNC= line in {machine_conf_path(repo, hostname)} to 'on' or 'off'"
-        " (or remove it for off), then re-run.",
+        " (or remove it for on), then re-run.",
     )
 
 
 def write_machine_mcp_sync(repo: Path, hostname: str, on: bool) -> None:
-    """Set MCP_SYNC=on, or remove the line for off (the default). Other lines stay."""
-    _set_line(repo, hostname, _MCP_SYNC_KEY, MCP_SYNC_ON if on else "")
+    """Remove the line for on (the default), or set MCP_SYNC=off. Other lines stay."""
+    _set_line(repo, hostname, _MCP_SYNC_KEY, "" if on else MCP_SYNC_OFF)
 
 
 def read_machine_plugins(repo: Path, hostname: str) -> bool:
@@ -198,7 +198,7 @@ def read_machine_plugins(repo: Path, hostname: str) -> bool:
     raise Fail(
         f"Not a valid PLUGINS value in machines/{hostname}.conf: '{shown}'.",
         hint=f"  Set the PLUGINS= line in {machine_conf_path(repo, hostname)} to 'full' or 'off'"
-        " (or remove it for off), then re-run.",
+        " (or remove it for on), then re-run.",
     )
 
 

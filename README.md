@@ -525,7 +525,7 @@ On Windows `~` means `%USERPROFILE%`.
 `rules/`, `commands/` and `keybindings.json` are shared by every machine; profiles do not cover them. A machine without them skips them on capture, so the repo copy is kept.
 They are synced but are not part of this template: the public mirror never ships the maintainer's copies, so your repo starts without them.
 
-**Never synced:** `.credentials.json`, `~/.claude.json` (except the opt-in merge of its `mcpServers` key, `MCP_SYNC=on`, see [MCP servers (opt-in sync)](#mcp-servers-opt-in-sync)), plugin caches, and any session, task or security state.
+**Never synced:** `.credentials.json`, `~/.claude.json` (except the merge of its `mcpServers` key, on by default and off with `MCP_SYNC=off`, see [MCP servers (opt-in sync)](#mcp-servers-opt-in-sync)), plugin caches, and any session, task or security state.
 
 ### Apply backups
 
@@ -570,7 +570,7 @@ Switching never deletes anything. Going to `basic` leaves `memory/` in the repo 
 
 Two other optional lines in the same file:
 
-- **`MCP_SYNC=on`** turns on the MCP server sync (full tier only). See [MCP servers (opt-in sync)](#mcp-servers-opt-in-sync).
+- **`MCP_SYNC=off`** turns the MCP server sync off for a machine (it is on by default, full tier only). See [MCP servers (opt-in sync)](#mcp-servers-opt-in-sync).
 - **`PLUGINS=full`** (or `claude-sync.sh machine NAME plugins full`): `sync`, `pull` and `remote` run the same install as `remote --plugins` (`doctor install-plugins`) with `--yes` after every apply, quietly when nothing is missing, so every plugin `settings.json` enables is installed without a command. It installs nothing else, a failure only prints a warning (the config is already applied), and the default is `off`. Because the list comes from a synced file, turn it on only for machines whose config repo you trust.
 
 ## Per-machine tweaks
@@ -656,7 +656,7 @@ The global `CLAUDE.md` tells Claude to ask which bucket a tool belongs in before
 
 `doctor` lists the MCP servers in `~/.claude.json` (user scope and each project), with their transport, `integrations.json` bucket and whether they sync. It warns about literal credentials in their env, headers, args, url or command, and about a `~/.claude.json` other users can read. It names only where a credential is, never its value, and never changes the exit code.
 
-Syncing the user-scope `mcpServers` is off by default: add `MCP_SYNC=on` to `machines/<hostname>.conf` (full tier only; the basic tier and any machine without the line never open `~/.claude.json`). Then:
+Syncing the user-scope `mcpServers` is on by default (full tier only; the basic tier never opens `~/.claude.json`). Add `MCP_SYNC=off` to `machines/<hostname>.conf` to opt a machine out. Then:
 
 - Capture and apply merge only the top-level `mcpServers` key through the private `mcp/servers.json`, which the public mirror never gets.
 - Apply merges and never replaces: servers that are only local stay.

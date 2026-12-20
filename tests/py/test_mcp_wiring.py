@@ -135,7 +135,7 @@ def forbid_live(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "conf_extra", ["", "MCP_SYNC=off\n", "TIER=basic\nMCP_SYNC=on\n"], ids=["no-line", "off", "basic-on"]
+    "conf_extra", ["MCP_SYNC=off\n", "TIER=basic\n", "TIER=basic\nMCP_SYNC=on\n"], ids=["off", "basic", "basic-on"]
 )
 def test_off_or_basic_never_opens_claude_json(world, forbid_live, conf_extra):
     seed(world, conf_extra, servers={"shared": SHARED})

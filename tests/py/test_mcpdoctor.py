@@ -49,7 +49,7 @@ def write_config(ctx: SyncCtx, data: object, mode: int = 0o600) -> Path:
 
 HEADLINE = (
     "MCP servers in ~/.claude.json (doctor only reports and changes nothing;"
-    " user-scope servers sync only with MCP_SYNC=on in machines/host-a.conf, full tier):"
+    " user-scope servers sync on the full tier unless MCP_SYNC=off in machines/host-a.conf):"
 )
 
 
@@ -110,6 +110,7 @@ def test_an_internal_error_is_one_line_not_a_traceback(tmp_path, monkeypatch):
 
 def test_user_and_local_scope_with_transport(tmp_path):
     ctx = make_ctx(tmp_path)
+    write_conf(ctx, "MCP_SYNC=off\n")
     write_config(ctx, {
         "mcpServers": {"docs": {"type": "http", "url": "https://example.invalid/mcp"}},
         "projects": {
@@ -246,6 +247,7 @@ REGISTRY = {
 
 def test_bucket_labels(tmp_path):
     ctx = make_ctx(tmp_path, REGISTRY)
+    write_conf(ctx, "MCP_SYNC=off\n")
     write_config(ctx, {
         "mcpServers": {"old": {}, "media": {}},
         "projects": {
@@ -267,6 +269,7 @@ def test_bucket_labels(tmp_path):
 
 def test_no_registry_means_unclassified(tmp_path):
     ctx = make_ctx(tmp_path)
+    write_conf(ctx, "MCP_SYNC=off\n")
     write_config(ctx, {"mcpServers": {"a": {}}})
     lines = mcpdoctor.mcp_report(ctx)
     assert "  a (user): stdio, unclassified; sync: off" in lines
@@ -488,7 +491,7 @@ def test_invalid_tier_value_is_off_with_a_note(tmp_path):
     (["host-b"], "MCP_SYNC=on\n", "sync: no (per-machine, not listed for this host)"),
     (["host-b", "HOST-A"], "MCP_SYNC=on\n", "sync: yes"),
     (["prof-x"], "MCP_SYNC=on\nPROFILE=prof-x\n", "sync: yes"),
-    (["host-b"], "", "sync: off (would be skipped: per-machine, not listed for this host)"),
+    (["host-b"], "MCP_SYNC=off\n", "sync: off (would be skipped: per-machine, not listed for this host)"),
 ], ids=["excludes-host", "includes-host", "via-profile", "excluded-and-off"])
 def test_per_machine(tmp_path, machines, conf, want):
     ctx = make_ctx(tmp_path, {"enabled_per_project": [{"kind": "mcp", "name": "shared", "machines": machines}]})
