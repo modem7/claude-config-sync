@@ -539,6 +539,51 @@ Keep the tool surface small, because every tool definition costs tokens each ses
 - Deletes do not propagate (there is no base snapshot to tell a removed server from a new one). To remove a server everywhere, remove it from `~/.claude.json` on each machine and from `mcp/servers.json` in the repo.
 - A moved clone together with a local edit to `mcpServers` makes capture refuse, like any other local edit; run `pull` after saving your edit elsewhere.
 
+## Secrets for sessions (SOPS + age)
+
+Use this for env vars with secrets that a project needs (an API token, a database password). The secrets sit in one encrypted file that is safe to commit to a private repo. Each machine holds an age private key that opens it. Nothing here runs a server.
+
+SOPS encrypts the values and leaves the variable names readable, so a diff still shows which secret changed.
+
+Install `sops` and `age` (a release binary or the package manager), then on each machine:
+
+```sh
+mkdir -p ~/.config/sops/age
+age-keygen -o ~/.config/sops/age/keys.txt   # prints the public key (age1...)
+chmod 600 ~/.config/sops/age/keys.txt
+```
+
+Back up `keys.txt` in your password manager now. Without it the encrypted file cannot be opened, and a lost key is the main way to lose the secrets. Make a second "recovery" key the same way, and list both public keys as recipients so either opens the file.
+
+In the project, add `.sops.yaml`:
+
+```yaml
+creation_rules:
+  - path_regex: \.sops\.env$
+    age: >-
+      age1machinekeyxxxxxxxx,
+      age1recoverykeyxxxxxxx
+```
+
+Move an existing `.env` in (do this in your own terminal, not in a Claude session; the encrypted file plus the backed-up key is your backup, so do not keep a plaintext copy):
+
+```sh
+sops encrypt --filename-override secrets.sops.env --input-type dotenv --output-type dotenv .env > secrets.sops.env
+sops exec-env secrets.sops.env 'env | grep -c "^NAME="'   # check one variable arrives
+shred -u .env   # Linux; on macOS use rm -P .env. Then remove the plaintext copy everywhere
+```
+
+Use it:
+
+```sh
+sops exec-env secrets.sops.env './run-the-thing'   # secrets in that process only
+sops edit secrets.sops.env                          # add or change a secret
+```
+
+Rules: commit only `*.sops.env`, only to a private repo; never commit `keys.txt`; add `.env` to `.gitignore`; rotate any secret that sat in plaintext or showed up in a transcript or commit. To add a machine, generate its key, add the public key to `.sops.yaml`, and run `sops updatekeys secrets.sops.env`. To retire a key, remove it and run `updatekeys`, then rotate the secrets, because the old key can still open old commits.
+
+These steps are for Linux and macOS. On Windows, keep the key anywhere private and set `SOPS_AGE_KEY_FILE` to its full path, and delete the plaintext `.env` yourself. Claude is told how to handle secrets by a private rule that syncs with the config. A later step is a self-hosted secret manager with machine identities and audit.
+
 ## Secret scan at capture
 
 Capture scans what it is about to commit, so a token pasted into a chat and saved to memory does not land in git history. It is a net, not a guarantee: see `docs/risks.md`, row 51, for what it misses and what it can flag by mistake.
