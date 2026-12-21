@@ -195,6 +195,19 @@ def test_doctor_treats_shared_plus_override_as_the_expected_settings(world):
     assert "healthy" in out
 
 
+def test_doctor_reports_a_host_override_that_a_profile_makes_unused(world):
+    a = world.machine("a")
+    (a.repo / "machines" / "host-a.settings.json").write_bytes(b'{"theme":"solarized"}\n')
+    conf = a.repo / "machines" / "host-a.conf"
+    conf.write_bytes(conf.read_bytes() + b"PROFILE=personal\n")
+    (a.repo / "machines" / "personal").mkdir(exist_ok=True)
+    world.sync_as(a, "sync")
+    rc, out = run_doctor(world, a)
+    assert rc == 1
+    assert "machines/host-a.settings.json is not merged into settings.json" in out
+    assert "machines/personal.settings.json is used instead" in out
+
+
 def test_doctor_reports_an_override_that_is_not_an_object(world):
     """Review focus 4: a clear issue, no traceback, nothing changed."""
     a = world.machine("a")

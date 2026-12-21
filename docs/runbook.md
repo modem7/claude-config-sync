@@ -721,6 +721,10 @@ The worker needs (the build of that VM is outside this repo):
 - `ssh -tt HOST begin` is not refused. The `restrict` key makes sshd refuse the pty ("PTY allocation request failed"), so the forced command never sees a terminal and `begin` still creates a work directory nobody receives the id of. The client never uses `-t` (`RequestTTY=no`), so this only affects a hand-typed command; the id is not reliably shown, so `status` `work_dirs` just counts one more; the worker owner can clear it, or the worker's reaper removes it after some hours.
 - No egress filtering is assumed: containers can reach the internet and the LAN (for example a CrowdSec LAPI). Whether to contain them is a Proxmox or UniFi firewall decision on the worker VM, outside this repo. `doctor` ignores an `egress` line in `status` (a worker built with the old nftables rules may still send `egress=ok` or `down`; it is never a failure on the client).
 
+Limits, by design: the worker holds no secrets or model credentials and accepts only the five verbs (plus the read-only `status`), so it cannot run `claude -p` or any agent: those run on the machine, read-only on the target. A job runs in a container with no Docker socket, so a job cannot run `docker build` or `docker compose`; the worker runs jobs in containers, it does not offer Docker to them. Never expose the Docker socket or `DOCKER_HOST=ssh://` on the worker: that breaks the forced-command isolation. A machine with no Docker of its own sends its Docker work here and stops if the worker is unreachable.
+
+If `LINUX_RUN_HOST` is not set although the machine's override sets it, the override is not being merged: `doctor` reports a host override (`machines/<hostname>.settings.json`) that a `PROFILE=` line makes unused. Put the keys in `machines/<profile>.settings.json` or drop `PROFILE=`.
+
 To switch it on for one machine, set the alias in that machine's settings override, so only that machine uses it:
 
 ```

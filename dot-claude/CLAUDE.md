@@ -26,6 +26,10 @@ If the user mentions a tool you cannot see, or says "you have access to" somethi
 - An MCP server that is defined only at user scope cannot be switched per project by this script; say so and ask the user how to proceed.
 - An entry whose note says it is switched in the app or claude.ai settings cannot be toggled by the script; tell the user to switch it there.
 
+## No Docker on this PC
+
+This PC has no Docker and never will: never run `docker` here and never install Docker Desktop. Anything that needs Docker goes to the claude-worker VM (the user also calls it "the claude-work VM") through the `linux-run` skill. If `LINUX_RUN_HOST` is unset or the worker does not answer, say so and stop; do not fall back to local Docker. The worker is stateless, has no secrets or model credentials and accepts only five verbs, so it cannot run `claude -p` or any agent, and a job on it has no Docker socket (no `docker build` or `compose` inside a job). Agent runs and audits that need model credentials run on this PC, read-only on the target. Before saying a host, VM or tool is unknown, grep `~/.claude/projects/C--Users-Alex/memory`, `~/claude-config/memory` and `~/.ssh/config` for it.
+
 ## Linux-only work goes to the worker
 
 This PC may be Windows. When a task needs Linux (a Linux build, a package or tool not installed here, a Docker image, a test suite that needs Linux, a shell script that uses POSIX-only features), use the `linux-run` skill instead of failing or working around it. If a command fails locally only because it needs Linux, retry it through the worker. Do not use it for work that runs fine locally, or for anything that needs a secret or token: the worker has none and must get none. If `LINUX_RUN_HOST` is unset or the worker does not answer, say so and stop; `linux_run.py doctor` shows which check fails. Always run `end` afterwards.

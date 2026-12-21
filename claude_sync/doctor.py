@@ -724,6 +724,7 @@ def _check_settings(ctx: SyncCtx, report: _Report, remediate: bool) -> None:
         # here the reason is shown, and nothing is re-applied over it.
         report(f"could not work out what settings.json should be: {err.message} {err.hint}".rstrip())
         return
+    _check_ignored_host_override(ctx, report)
     if _read_only("read the live settings.json", live.read_bytes) == expected:
         return
     report(
@@ -734,6 +735,23 @@ def _check_settings(ctx: SyncCtx, report: _Report, remediate: bool) -> None:
     if remediate:
         gitflow.do_apply(ctx)
         print("  -> re-applied the repo's settings.json to local.")
+
+
+def _check_ignored_host_override(ctx: SyncCtx, report: Callable[[str], None]) -> None:
+    """machines/<hostname>.settings.json is merged only while the profile is
+    the hostname. With PROFILE= set, the profile's machines/<profile>.settings.json
+    is merged instead and the host file is ignored without a word: diff and
+    status say "no differences" while its keys are missing from the live file."""
+    profile_name = gitflow.current_profile(ctx)
+    if profile_name == ctx.hostname:
+        return
+    host_override = ctx.repo / "machines" / f"{ctx.hostname}.settings.json"
+    if host_override.is_file():
+        report(
+            f"machines/{ctx.hostname}.settings.json is not merged into settings.json: this machine's"
+            f" profile is '{profile_name}', so machines/{profile_name}.settings.json is used instead."
+            f" Move the keys there, or remove PROFILE= from machines/{ctx.hostname}.conf."
+        )
 
 
 def doctor_profile(ctx: SyncCtx, report: Callable[[str], None], remediate: bool) -> None:
