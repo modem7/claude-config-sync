@@ -553,7 +553,7 @@ age-keygen -o ~/.config/sops/age/keys.txt   # prints the public key (age1...)
 chmod 600 ~/.config/sops/age/keys.txt
 ```
 
-Back up `keys.txt` in your password manager now. Without it the encrypted file cannot be opened, and a lost key is the main way to lose the secrets. Make a second "recovery" key the same way, and list both public keys as recipients so either opens the file.
+Back up `keys.txt` in your password manager now (Bitwarden or Vaultwarden: attach the file to a secure note, then check that you can download it again, because a self-hosted proxy can block attachment downloads). Without it the encrypted file cannot be opened, and a lost key is the main way to lose the secrets. Make a second "recovery" key the same way, and list both public keys as recipients so either opens the file.
 
 In the project, add `.sops.yaml`:
 
@@ -582,7 +582,27 @@ sops edit secrets.sops.env                          # add or change a secret
 
 Rules: commit only `*.sops.env`, only to a private repo; never commit `keys.txt`; add `.env` to `.gitignore`; rotate any secret that sat in plaintext or showed up in a transcript or commit. To add a machine, generate its key, add the public key to `.sops.yaml`, and run `sops updatekeys secrets.sops.env`. To retire a key, remove it and run `updatekeys`, then rotate the secrets, because the old key can still open old commits.
 
-These steps are for Linux and macOS. On Windows, keep the key anywhere private and set `SOPS_AGE_KEY_FILE` to its full path, and delete the plaintext `.env` yourself. Claude is told how to handle secrets by a private rule that syncs with the config. A later step is a self-hosted secret manager with machine identities and audit.
+These steps are for Linux and macOS. The Windows (PowerShell) steps are below.
+
+On Windows, install the tools with Chocolatey (`choco install sops age.portable -y`), then:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:APPDATA\sops\age"
+age-keygen -o "$env:APPDATA\sops\age\keys.txt"
+icacls "$env:APPDATA\sops\age\keys.txt" /inheritance:r /grant:r "${env:USERNAME}:(R,W)"
+[Environment]::SetEnvironmentVariable("SOPS_AGE_KEY_FILE", "$env:APPDATA\sops\age\keys.txt", "User")
+```
+
+Open a new terminal so the variable applies, then encrypt. Read the public key from the key file into a variable instead of pasting it, and let `sops` write the output file itself (redirecting with `Set-Content` can change the encoding):
+
+```powershell
+$pub = age-keygen -y "$env:APPDATA\sops\age\keys.txt"
+sops encrypt --age $pub --input-type dotenv --output-type dotenv --output secrets.sops.env .env
+sops exec-env secrets.sops.env "set NAME"
+Remove-Item .env -Force
+```
+
+Two Windows quirks: do not write `cmd /c` inside the quoted command, because `sops` already runs it through `cmd` and a stray quote breaks the variable name; and a new `age-keygen` key is a post-quantum key with a very long public key, so every machine that uses the file needs a recent `age` and `sops`. Prefer one key per machine (add each machine's public key with `sops updatekeys`) over copying a private key between machines.
 
 ## Secret scan at capture
 
