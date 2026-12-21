@@ -1,19 +1,28 @@
 ---
 name: security-scan
-description: Use when the user asks for a security scan, vulnerability scan or Claude Security run on a repo or branch. Runs the off-until-asked claude-security plugin in a separate headless Claude Code session with the plugin switched on for that one process only, then reports the findings. Nothing is left enabled afterwards. Also runs the Cloudflare security-audit skill (multi-phase audit with independently checked findings) on request, fetched fresh each run, with Docker never run locally (the worker has none for jobs, and cannot run agents, so the agent runs locally).
+description: Use when the user asks for a security scan, vulnerability scan or Claude Security run on a repo or branch. Default: runs the review as in-session subagents, so the work bills whichever account the desktop app is on. A headless `claude -p` run (off-until-asked claude-security plugin, switched on for that one process only) is an opt-in for a machine whose CLI login is the intended account, and starts with `claude auth status`. Also runs the Cloudflare security-audit skill (multi-phase audit with independently checked findings) on request, fetched fresh each run, through its native-subagent route, with Docker never run locally (the worker has none for jobs, and cannot run agents).
 ---
 
 # Security scan
 
-`claude-security@claude-plugins-official` is kept off (`integrations.json`, `off_until_asked`). This skill runs one scan in a child `claude -p` process. The plugin is enabled for that process only, through `--settings`, so the global `enabledPlugins` value is never changed and there is nothing to switch off afterwards. The child exits when the scan ends, which closes the session.
+`claude-security@claude-plugins-official` is kept off (`integrations.json`, `off_until_asked`).
+
+## Which account pays: in-session by default
+
+A headless `claude -p` child bills the CLI's own login, which is static and can differ from the account the desktop app is on (the user switches accounts in the app). A fan-out through `claude -p` has hit the CLI account's weekly limit while the desktop account was fine. So agent work runs as **in-session subagents** (the Agent tool, `general-purpose`), which bill the account the session is on. Do not fan agent work out through `claude -p`, and do not offer a CLI re-login as the fix: it only matches until the next account switch.
+
+- **Default (in-session path):** the section "In-session scan" below. No `claude -p` child.
+- **Opt-in headless path:** the "Steps" below, only when the user asks for it or says this machine's CLI login is the intended account. Before it starts, run `claude auth status`, tell the user which account the run will bill, and wait for a yes. Never log out or change the CLI login.
 
 Only scan code the user owns. The scan runs under the user's permissions and adds no isolation.
 
 ## Which scanner
 
-Ask once, unless the user already named one: Claude Security (the steps below) or the Cloudflare `security-audit` skill (section "Cloudflare security-audit mode", after the Notes). Claude Security is the default and the cheaper one. Cloudflare is slower and costlier (about $17 to $51 and 1 to 2.5 h for a medium repo at effort `medium`) but verifies every finding with a second agent and can go deeper.
+Ask once, unless the user already named one: Claude Security (the in-session scan, or the headless steps below on opt-in) or the Cloudflare `security-audit` skill (section "Cloudflare security-audit mode", after the Notes). Claude Security is the default and the cheaper one. Cloudflare is slower and costlier (about $17 to $51 and 1 to 2.5 h for a medium repo at effort `medium`) but verifies every finding with a second agent and can go deeper.
 
-## Steps
+## Headless steps (opt-in, bills the CLI login)
+
+Use these only on the opt-in path above, after `claude auth status` has been reported and accepted.
 
 0. Find where to run. This decides the rest.
    - Inside a git checkout of the target repo: carry on at step 1.
@@ -84,11 +93,22 @@ It must show disabled. If it shows enabled, run `claude plugin disable claude-se
 - To fix findings, the plugin's "Suggest patches" job writes patch files. That is a second, separate run; only do it when asked.
 - Headless auto mode may still refuse some of the plugin's script calls. If so the log says which; report it and offer to run the scan interactively with `/claude-security` instead.
 
+## In-session scan
+
+Same scoping as headless steps 0 and 1 (find where to run, size the target, confirm whole repo or branch changes and level, check `git status`). Then, in this session and without installing or enabling the plugin:
+
+1. List the in-scope files (the `scan-files.txt` from step 1, or the branch's changed files for `--changes`) and group them into components: a directory or service each. `low` is one group for the whole scope, `medium` one per component, `high` two reviewers per component with different focus (for example auth and input handling versus secrets and dependencies). Cap at 12 subagents at once and batch the rest; tell the user the count and the cost before starting.
+2. Start one `general-purpose` subagent per group through the Agent tool, in parallel, with `model` set to the one the user chose (default: the session's). Each prompt says: READ-ONLY, never edit, write, delete or run the target's code; review the named files for security defects (injection, authn/authz, secrets, unsafe deserialisation, SSRF, path traversal, crypto misuse, dependency and CI risks); report each finding as severity, `file:line`, the defect, how it is reached and a one-line fix idea; say "no findings" rather than invent one.
+3. Collect the reports. Start a second round of `general-purpose` subagents, one per CRITICAL or HIGH finding, whose prompt asks them to try to refute it from the code (is the input attacker-controlled, is the path reachable) and answer `confirmed` or `refuted` with the lines they read. Drop refuted findings and say how many.
+4. Summarise by severity with file and line, say these are model claims from reading code, and write the report to the scratchpad (never the repo), giving the user the full path.
+
+Nothing is left enabled and no child process exists, so there is nothing to clean up.
+
 ## Cloudflare security-audit mode
 
 Source: <https://github.com/cloudflare/security-audit-skill> (MIT). Nothing from it is stored in this repo or synced: fetch it fresh each run, so it is current and the scratch copy is removed afterwards. Only audit code the user owns.
 
-**Docker is never local, and the worker cannot run agents.** This PC has no Docker: never run `docker` here or install Docker Desktop. The claude-work worker (`linux-run`, five verbs, no secrets, no model credentials) is the only place for Docker, but a job there has no Docker socket, so it cannot run upstream's `docker build` or `containers/run.sh`, and it cannot run `claude -p` either. So the agent session runs locally, read-only on the target, from the scratch folder below. Upstream's container kit is not used. Anything in a run that needs Docker or Linux (the six-phase audit's sandbox for target code) goes through `linux-run` (`linux_run.py doctor` first; if `LINUX_RUN_HOST` is unset or the worker does not answer, say so and stop, with no local fallback). Never send a model API key to the worker. If the user insists on the container kit, stop: it needs a Docker-capable host and a key, which is the user's call.
+**Docker is never local, and the worker cannot run agents.** This PC has no Docker: never run `docker` here or install Docker Desktop. The claude-work worker (`linux-run`, five verbs, no secrets, no model credentials) is the only place for Docker, but a job there has no Docker socket, so it cannot run upstream's `docker build` or `containers/run.sh`, and it cannot run `claude -p` either. So the agent work runs in this session, read-only on the target, as native subagents (step 3), which bill the account the session is on. Upstream's container kit is not used. Anything in a run that needs Docker or Linux (the six-phase audit's sandbox for target code) goes through `linux-run` (`linux_run.py doctor` first; if `LINUX_RUN_HOST` is unset or the worker does not answer, say so and stop, with no local fallback). Never send a model API key to the worker. If the user insists on the container kit, stop: it needs a Docker-capable host and a key, which is the user's call.
 
 1. Choose the workflow and ask once. Unit review or diff review (the default) runs no target code and needs no Docker. Use the six-phase audit only if the user asks for sandboxed reproduction; its sandbox must run on the worker via `linux-run`, never locally; where that is not possible, findings stay `needs_validation`. The upstream skill asks before it starts agents; relay its estimate (agents, time, cost) to the user before saying yes.
 2. Fetch it into a new scratch directory (never the project folder or the target repo) and install a copy with links resolved, as upstream says:
@@ -100,7 +120,9 @@ mkdir -p "$W/run/.claude/skills" "$W/out"
 cp -rL "$W/src/skills/security-audit" "$W/run/.claude/skills/security-audit"
 ```
 
-3. Run Claude Code from `$W/run`, outside the target, so the target's own instructions and settings do not load. Give the target by path and the output directory in the prompt (a headless run needs a permission mode that lets it read the target and write `$W/out`; do not use a mode that allows writes to the target):
+3. **In an agent session (default).** Upstream's `UNIT-REVIEW.md` has an "In an agent session" route: the session itself follows the skill and starts the reviewers as native subagents (Agent tool, `general-purpose`, read-only instructions in each prompt). Read `$W/src/skills/security-audit/SKILL.md` and `UNIT-REVIEW.md` and follow that route from this session, with the target by path and `$W/out` as the output directory; do not run `run-agents.cjs --harness claude`, which starts `claude -p` children that bill the CLI login. The target is read, never written; only `$W/out` is written. Tell the user the agent count, time and cost estimate before starting.
+
+   **Opt-in headless route** (`run-agents.cjs --harness claude`, or the command below), only when the user asks or says this machine's CLI login is the intended account: first run `claude auth status`, tell the user which account the run will bill, and wait for a yes. Run Claude Code from `$W/run`, outside the target, so the target's own instructions and settings do not load (a headless run needs a permission mode that lets it read the target and write `$W/out`; do not use a mode that allows writes to the target):
 
 ```bash
 cd "$W/run" && claude -p "security audit $TARGET_REPO, output to $W/out, at medium effort" \
@@ -111,4 +133,4 @@ cd "$W/run" && claude -p "security audit $TARGET_REPO, output to $W/out, at medi
 4. Read `$W/out/.../FINAL-REPORT.md` (or `REPORT.md` for six-phase) and summarise by severity with file and line, the verdicts (`confirmed` or `unclear`) and the "Facts for the owners" questions. Findings are model claims from reading code, not proof; say so. Copy the report folder out of `$W` to the scratchpad and give the user the full path: the report lists unfixed defects, so keep it private.
 5. Remove `$W`. If a worker session was used, run `linux_run.py end` for it.
 
-Not yet tested end to end here (the Claude Security mode is). If the child cannot see the skill or refuses calls, report the log and offer an interactive run instead.
+Not yet tested end to end here. If a subagent cannot read the skill or refuses calls, report it and say so rather than claiming a clean audit.
