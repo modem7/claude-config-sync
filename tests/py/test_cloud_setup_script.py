@@ -29,7 +29,19 @@ def _script(readme: str) -> str:
     return m.group(1).replace('SYNC_REPO="OWNER/REPO"', 'SYNC_REPO="acme/sync-repo"')
 
 
-@pytest.fixture(params=["README.md", "README.public.md"])
+def _readme_params():
+    """README.public.md exists only in the private repo: the public mirror
+    publishes it as README.md, so a test run there has just the one file."""
+    return [
+        pytest.param(
+            name,
+            marks=pytest.mark.skipif(not (ROOT / name).exists(), reason=f"{name} is not in this checkout"),
+        )
+        for name in ("README.md", "README.public.md")
+    ]
+
+
+@pytest.fixture(params=_readme_params())
 def script(request):
     return _script(request.param)
 
@@ -153,6 +165,7 @@ def test_status_reads_the_setup_script_failure(script, tmp_path):
     assert status.last_hook_result(claude_home) == ("SetupScript", 1)
 
 
+@pytest.mark.skipif(not (ROOT / "README.public.md").exists(), reason="README.public.md is not in this checkout (public mirror)")
 def test_the_two_readmes_carry_the_same_script():
     assert _script("README.md") == _script("README.public.md")
 
