@@ -444,6 +444,8 @@ def test_revalidation_refuses_a_path_in_use(env, capsys):
 
 def test_fstrim_runs_last_only_after_a_removal(env, capsys, monkeypatch):
     monkeypatch.setattr(cl.Ctx, "virtualised", lambda self: True)
+    # As root the skill runs fstrim without sudo, so force the non-root path.
+    monkeypatch.setattr(cl.Ctx, "sudo", lambda self, argv: ["sudo", "-n", *argv])
     _old_download(env)
     _, _, plan = env.scan(capsys, "--only", "files")
     iid = items(plan, category="downloads")[0]["id"]

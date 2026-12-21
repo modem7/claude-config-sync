@@ -21,7 +21,7 @@ Which doc to update for each kind of change. Read it before opening a PR, then r
 | `machines/<profile>/NOTES.md` | Private notes for one machine profile. Never published. |
 | `private/` | Repo-wide private notes. Never published. |
 | `weekly-review/README.md` | Private weekly review job. Never published. |
-| `.claude/skills/verify/SKILL.md` | The checks to run before a change is called done. Never published. |
+| `.claude/skills/verify/SKILL.md`, `.claude/skills/verify/worker-pytest.sh` | The checks to run before a change is called done, and the script that runs the full suite on the Linux worker. Never published. |
 
 ## Change to docs
 

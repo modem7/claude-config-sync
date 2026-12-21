@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -133,7 +134,7 @@ def test_get_sh_refuses_an_active_virtualenv(tmp_path):
 
 
 @needs_bash
-@pytest.mark.skipif(os.uname().sysname == "Darwin", reason="on macOS with brew an old python3 is offered an upgrade")
+@pytest.mark.skipif(sys.platform == "darwin", reason="on macOS with brew an old python3 is offered an upgrade")
 def test_get_sh_refuses_python_older_than_3_12(tmp_path):
     result = _run_get(tmp_path, "o/r", "--dry-run", "--yes", py="3.9")
     assert result.returncode == 1

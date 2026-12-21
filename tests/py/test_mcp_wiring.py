@@ -155,7 +155,7 @@ def test_off_or_basic_never_opens_claude_json(world, forbid_live, conf_extra):
 
 
 def test_bootstrap_with_the_flag_off_never_opens_claude_json(world, forbid_live):
-    seed(world, "")
+    seed(world, "MCP_SYNC=off\n")  # on is the default since #261, so off must be explicit
     a = world.machine("a", pull=False)
     before = write_live(a, {"good": GOOD})
     hits = forbid_live(claude_json(a))

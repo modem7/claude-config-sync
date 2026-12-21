@@ -12,5 +12,5 @@
 
 ## Checklist
 
-- [ ] Tested locally: `python -m pytest tests/py` and `bats tests` pass
+- [ ] Tested locally: `python -m pytest tests/py` and `bats tests` pass (on Windows run the suite on Linux or in WSL)
 - [ ] Documentation updated (if needed)
