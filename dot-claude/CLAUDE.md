@@ -57,7 +57,7 @@ Never add AI attribution to commit messages, PR titles or bodies, or code commen
 
 ## Say when it is done
 
-For multi-step work, say how you will know it is done before starting. Before claiming it is, run the repo's `verify` skill if it has one and report the proof.
+For multi-step work, say how you will know it is done before starting. Before claiming it is, run the repo's `verify` skill if it has one and report the proof. At a handover point, end with a `Confidence:` line as your confidence rule says.
 
 ## Skills
 

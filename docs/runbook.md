@@ -647,6 +647,17 @@ claude-sync: held back 1 file(s) from capture (secret scan hit or over the size 
    Paths are the repo paths shown in the report, `/`-separated. Rules are `github-token`, `openai-style-key`, `aws-access-key`, `private-key-block`, `bearer-header`, `slack-token`, `jwt` and `password-assignment`. A malformed line is ignored with a warning that names its line number only. A line entry stops matching if the file's lines move, so prefer `path:RULE` for a file you edit often. A `path:RULE` entry allows that rule on every line of the file, lines added later included, so a real secret of the same kind added to that file afterwards is not caught. The file is under `machines/`, so it is never published.
 4. Run `claude-sync.sh sync` again.
 
+## Claude confidence (trial)
+
+The confidence rule (a file in `dot-claude/rules/`) makes Claude end a handover with `Confidence: high|medium|low. <evidence>. <open assumptions>`. Design and reasoning: `docs/superpowers/specs/2026-12-21-claude-confidence-design.md`. The rule syncs to every machine and is never published.
+
+- **Handover points:** a done, fixed or working claim; a script, hook or config handed over to run; a decision you will act on. Reads, answers, tiny edits and chat are exempt.
+- **Bands** are set by checks, not feeling. The caps (lowest wins): never run, an unchecked external claim, a skipped check or `verify` not run, or an unverified assumption caps at `medium`; a failed check left unfixed is `low`. The risky tier (data loss, security, hooks, sync capture and apply, concurrency, cross-platform, outward-facing actions) also needs an independent review (`advisor`, `code-reviewer`, `shell-reviewer`) with no open finding for `high`. A project adds risky paths in its own `CLAUDE.md`.
+- **Below `high`:** list the gaps, resolve the cheapest first, re-score from new evidence, at most 2 rounds, then present the result with its band and ask the one question that unblocks it. No risky action below `high` unless you say go ahead.
+- **`verify` skill:** its last step maps the checks that ran onto the caps and prints the `Confidence:` line.
+- **Trial:** the first line of the rule reads "Trial until <date>". During the trial Claude states the score and does not rethink on it. Removing that line starts enforcement; there is no other switch. To change the threshold or the caps, edit the rule file only, and keep it at 250 words or fewer.
+- **Measuring:** the baseline is tokens per task from the `usage-audit` skill, taken before the rule goes live. Taken 21 Dec 2026 (ccusage, this machine, 2 to 21 Dec, 20 active days): about $47 per active day at list price, $945 in total, 583 sessions with each subagent counted separately; ccusage has no per-task figure, so the trial compares cost per active day and the user judges tokens per task from the same skill. The calibration table (band by outcome) is built into the weekly review later (issue 277), and the keep, change or drop decision after four weeks is issue 278: keep it if compliance is at least 80% of handover points, `high` has a clearly lower rework rate than the other bands (at least 20 samples each), tokens per task rose by no more than 5%, and fewer scripts and hooks needed rework.
+
 ## Audit what a repo costs in tokens (repomix)
 
 Use this when a repo's size matters, for example to find what an agent would read if it packed the repo. Nothing is installed: `npx` fetches a pinned version each time.
