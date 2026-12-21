@@ -1,7 +1,7 @@
 """A stand-in for ssh that behaves like the worker's forced command.
 
 Called as: fake_worker_ssh.py [-o OPT ...] -- HOST "VERB ARGS". State lives in
-$FAKE_WORKER_ROOT. No shell, no docker: `exec` records the script it was given
+$FAKE_WORKER_ROOT. No shell, no docker: `docker` records its NUL-separated stdin and `exec` records the script it was given
 and exits with $FAKE_EXEC_RC. `status` prints $FAKE_STATUS (or a healthy default); FAKE_OLD_WORKER makes it an
 unknown verb. Every call is appended to calls.jsonl.
 """
@@ -61,6 +61,12 @@ elif verb == "exec":
     print("ran:", args[1])
     if len(args) > 2:
         (root / "last-seconds").write_text(args[2])
+    sys.exit(int(os.environ.get("FAKE_EXEC_RC", "0")))
+elif verb == "docker":
+    d = workdir()
+    (root / "last-docker").write_bytes(sys.stdin.buffer.read())
+    (root / "last-docker-seconds").write_text(args[1] if len(args) > 1 else "")
+    print("docker ran in", d.name)
     sys.exit(int(os.environ.get("FAKE_EXEC_RC", "0")))
 elif verb == "get":
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:

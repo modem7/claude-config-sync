@@ -86,6 +86,54 @@ def test_full_lifecycle(worker, tmp_path, capfd):
     assert verbs == ["begin", "put", "exec", "get", "end"]
 
 
+def test_docker_verb_runs_one_throwaway_session(worker, tmp_path, capfd):
+    src = tmp_path / "proj"
+    src.mkdir()
+    (src / "Dockerfile").write_text("FROM scratch\n")
+    dest = tmp_path / "out"
+    code, out, _ = run(capfd, "docker", "--src", str(src), "--dest", str(dest),
+                       "--", "build", "-t", "two words", ".")
+    assert code == 0 and "docker ran in" in out
+    assert (worker / "last-docker").read_bytes() == b"build\0-t\0two words\0.\0"
+    assert (worker / "last-docker-seconds").read_text() == "600"
+    assert (dest / "Dockerfile").exists()
+    assert [c["words"][0] for c in calls(worker)] == ["begin", "put", "docker", "get", "end"]
+    assert not (worker / "work" / SID).exists()
+
+
+def test_docker_verb_ends_the_session_when_the_job_fails(worker, monkeypatch, tmp_path, capfd):
+    monkeypatch.setenv("FAKE_EXEC_RC", "3")
+    code = run(capfd, "docker", "--src", str(tmp_path), "--", "run", "x")[0]
+    assert code == 3
+    assert [c["words"][0] for c in calls(worker)][-1] == "end"
+
+
+def test_docker_verb_needs_arguments(worker, tmp_path, capfd):
+    code, _, err = run(capfd, "docker", "--src", str(tmp_path))
+    assert code == 2 and "needs arguments" in err
+    assert calls(worker) == []
+
+
+def test_docker_build_allows_relative_paths_and_dotted_tags(worker, tmp_path, capfd):
+    code = run(capfd, "docker", "--src", str(tmp_path), "--", "build", "-f", "sub/Dockerfile", "-t", "a..b", "sub")[0]
+    assert code == 0
+
+
+@pytest.mark.parametrize("argv", [
+    ["push", "x"], ["run", "--privileged", "x"], ["run", "-v", "/:/h", "x"],
+    ["run", "-v/:/h", "x"], ["run", "--volume=/:/h", "x"], ["run", "--network", "host", "x"],
+    ["run", "--net=host", "x"], ["build", "--security-opt=seccomp=unconfined", "."],
+    ["run", "-H", "tcp://h", "x"], ["run", "a\nb"], ["build", "/"], ["build", "-f", "/etc/passwd", "."],
+    ["build", "--file=/etc/passwd", "."], ["build", "../x"], ["build", "-f", "../D", "."],
+    ["build", "--secret", "id=a,src=/x", "."], ["build", "-o", "d", "."], ["build", "--output=d", "."],
+    ["build", "--build-context", "a=b", "."],
+])
+def test_docker_verb_refuses_host_access_before_ssh(worker, tmp_path, capfd, argv):
+    code, _, err = run(capfd, "docker", "--src", str(tmp_path), "--", *argv)
+    assert code == 2 and "not allowed" in err or "newlines" in err
+    assert calls(worker) == []
+
+
 def test_ssh_is_pinned_and_host_cannot_be_an_option(worker, capfd):
     run(capfd, "begin")
     call = calls(worker)[0]

@@ -26,6 +26,15 @@ python3 $S end "$ID"                         # always: removes containers and wo
 python3 $S doctor                            # is the worker set up and healthy? (read-only)
 ```
 
+Docker work (on a machine with no Docker): one call does all five steps and always ends the session.
+
+```bash
+python3 $S docker --src . --dest ./linux-out -- build -t app .   # build
+python3 $S docker --src . -- run --rm app                        # run
+```
+
+The args after `--` go to the worker's own rootless Docker through its `docker` verb, with the sent project as the working directory. Only `build`, `run`, `images`, `ps` and `logs` are accepted, and options that give a container the worker itself (`--privileged`, `-v`/`--mount`, `--network host`, `--device`, `--cap-add`, `--security-opt`, `-H`) are refused, here and on the worker; a `build` may only use relative paths inside the sent project. `end` removes the session's containers and images. Needs a worker that has the `docker` verb (`status` `version=5` or later); an older one answers "unknown verb".
+
 On Windows use `py -3` in place of `python3`.
 
 | Option | Default | Effect |
@@ -33,10 +42,11 @@ On Windows use `py -3` in place of `python3`.
 | `--host` | `$LINUX_RUN_HOST` | Worker ssh alias |
 | `--image` | `$LINUX_RUN_IMAGE`, else `ubuntu:24.04` | Image for `put` and `exec`; must contain `tar` (put) and `sh` (exec). The bare default has almost no tools: point `LINUX_RUN_IMAGE` at a job image with your toolchain |
 | `--timeout` | `$LINUX_RUN_TIMEOUT`, else 600 | Seconds for `put`, `exec` and `get`. For `exec` it is also sent to the worker as the job limit (at most 7200); the worker kills the container and exits 124 |
+| `docker --src DIR --dest DIR` | `.`, none | Options of the `docker` verb, given after it. `--image` only picks the image that unpacks the project (needs `tar`) |
 | `--backend` | `$LINUX_RUN_BACKEND`, else `static-vm` | Only `static-vm` exists |
 | `exec -f FILE` | | Run a script from a file (`-` for stdin) instead of a command after `--` |
 
-Put options before the verb (`linux_run.py --image debian:12 exec ID -- cmd`); `exec` takes only `-f` after it.
+Put options before the verb (except `--src` and `--dest` of `docker`) (`linux_run.py --image debian:12 exec ID -- cmd`); `exec` takes only `-f` after it.
 
 `exec` exits with the command's exit code; ssh's own failure is also 255, so a 255 can be either. `get` has no size limit and `put` holds the archive in memory: keep projects and outputs small. Outside a git tree `put` sends every file except `.git` and warns. The workdir is `/work` in the container and is the only thing it can see.
 
@@ -48,4 +58,4 @@ Put options before the verb (`linux_run.py --image debian:12 exec ID -- cmd`); `
 - On a current worker an expired `exec` is killed and removed by the worker (exit 124). If the worker itself does not answer, the container may keep running until `end` or the reaper removes it. Run `end`.
 - If a call fails or `LINUX_RUN_HOST` looks wrong, run `doctor` before anything else: it names the failing check. `doctor --line` is the quiet form the SessionStart hook uses.
 - If the task needs a tool that is not installed on this machine, do not install it silently: ask the user whether to install it here or run the task on the worker.
-- Do not use this to reach other machines, and do not edit the worker's own config; it accepts only the five verbs and the read-only `status`.
+- Do not use this to reach other machines, and do not edit the worker's own config; it accepts only the five verbs, `docker` and the read-only `status`.

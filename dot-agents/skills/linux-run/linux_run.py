@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """linux-run: send Linux-only work to a stateless worker over ssh.
 
-Five work verbs, one per call, plus `doctor`; the worker keeps no Claude state:
+Five work verbs, one per call, plus `docker` and `doctor`; the worker keeps no Claude state:
 
   begin                      allocate a session, print its id
   put ID [--src DIR]         send a directory in (tar over ssh)
   exec ID [--image I] ...    run a script or command in a throwaway container
   get ID --dest DIR          bring the session's workdir back
   end ID                     remove the session's containers and workdir
+  docker [--src D] [--dest D] -- ARGS
+                             begin, put, `docker ARGS` on the worker, get, end
   doctor [--line [--json]]   check the setup and the worker's health
 
 The worker is an ssh alias (`--host` or LINUX_RUN_HOST) whose key is bound to a
 forced command that accepts only these verbs: `begin`, `put ID IMAGE`,
-`exec ID IMAGE [SECONDS]`, `get ID`, `end ID`, and the read-only `status`. Only the `static-vm` backend exists; the
+`exec ID IMAGE [SECONDS]`, `docker ID SECONDS`, `get ID`, `end ID`, and the
+read-only `status`. Only the `static-vm` backend exists; the
 backend name is the seam for a per-session Proxmox backend later.
 
 Standard library only. Nothing in this file names a real host.
@@ -135,6 +138,19 @@ class StaticVm:
                 f"exec timed out after {timeout}s and the worker did not answer; "
                 f"the container may still run until `end {sid}` or the reaper "
                 f"removes it", 124)
+        return proc.returncode
+
+    def docker(self, sid: str, argv: list[str], timeout: int) -> int:
+        # The arguments go on stdin, NUL-terminated, so no shell ever sees them.
+        data = b"".join(a.encode() + b"\0" for a in argv)
+        try:
+            proc = subprocess.run(
+                self._argv("docker", sid, str(min(timeout, MAX_JOB_SECONDS))),
+                input=data, timeout=timeout + EXEC_GRACE)
+        except subprocess.TimeoutExpired:
+            raise Failure(
+                f"docker timed out after {timeout}s and the worker did not answer; "
+                f"run `end {sid}` to remove what it left", 124)
         return proc.returncode
 
     def get(self, sid: str, dest: Path, timeout: int) -> int:
@@ -431,6 +447,62 @@ def read_script(args: argparse.Namespace) -> bytes:
     return ("set -e\n" + shlex.join(args.command) + "\n").encode()
 
 
+DOCKER_SUBCOMMANDS = {"build", "run", "images", "ps", "logs"}
+# Options that would hand a container the worker itself. The worker refuses
+# them too; checking here gives a clear error before anything is sent.
+DOCKER_DENIED = {"--privileged", "-v", "--volume", "--mount", "--device",
+                 "--cap-add", "--security-opt", "--pid", "--ipc", "--uts",
+                 "--userns", "-H", "--host", "--context"}
+DOCKER_DENIED_PAIRS = {("--network", "host"), ("--net", "host")}
+# A build may only read the sent project and write nothing outside it.
+DOCKER_BUILD_DENIED = {"--build-context", "--secret", "--ssh", "--allow", "--output", "-o"}
+
+
+def check_docker_args(argv: list[str]) -> list[str]:
+    """Refuse an argument list the worker would refuse; return it unchanged."""
+    if not argv:
+        raise Failure("docker needs arguments after `--`, e.g. docker -- build .")
+    if argv[0] not in DOCKER_SUBCOMMANDS:
+        raise Failure(f"docker {argv[0]!r} is not allowed; use one of "
+                      + ", ".join(sorted(DOCKER_SUBCOMMANDS)))
+    for i, arg in enumerate(argv):
+        name, _, value = arg.partition("=")
+        glued = not name.startswith("--") and name[:2] in ("-v", "-H")  # -v/x:/y
+        if name in DOCKER_DENIED or glued:
+            raise Failure(f"docker option {name!r} is not allowed on the worker")
+        nxt = value or (argv[i + 1] if i + 1 < len(argv) else "")
+        if (name, nxt) in DOCKER_DENIED_PAIRS:
+            raise Failure(f"docker option {name} {nxt} is not allowed on the worker")
+    if argv[0] == "build":
+        for arg in argv:
+            name = arg.partition("=")[0]
+            parts = arg.replace("=", "/").split("/")
+            if name in DOCKER_BUILD_DENIED or (name.startswith("-o") and not name.startswith("--")):
+                raise Failure(f"docker build option {name!r} is not allowed on the worker")
+            if arg.startswith("/") or "=/" in arg or ".." in parts:
+                raise Failure(f"docker build path {arg!r} is not allowed on the worker")
+    if any("\0" in a or "\n" in a for a in argv):
+        raise Failure("docker arguments cannot contain newlines or NUL")
+    return argv
+
+
+def run_docker(backend, args: argparse.Namespace) -> int:
+    """begin, put, docker, optional get, end: one throwaway docker run."""
+    argv = check_docker_args(args.command)
+    sid = backend.begin()
+    try:
+        backend.put(sid, check_image(args.image), Path(args.src).resolve(), args.timeout)
+        code = backend.docker(sid, argv, args.timeout)
+        if args.dest:
+            backend.get(sid, Path(args.dest), args.timeout)
+        return code
+    finally:
+        try:
+            backend.end(sid)
+        except Failure as exc:
+            print(f"linux-run: {exc}; run `end {sid}` by hand", file=sys.stderr)
+
+
 def _seconds(value) -> int:
     try:
         return int(value)
@@ -462,6 +534,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dest", required=True, help="local directory to extract into")
     s = sub.add_parser("end", help="remove the session")
     s.add_argument("id")
+    s = sub.add_parser("docker", help="run `docker ARGS` on the worker in a throwaway session")
+    s.add_argument("--src", default=".", help="directory to send (default .)")
+    s.add_argument("--dest", help="fetch the workdir here afterwards")
     s = sub.add_parser("doctor", help="check the setup and the worker's health")
     s.add_argument("--line", action="store_true",
                    help="silent when healthy, else one line; 5 s budget")
@@ -484,6 +559,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.verb == "doctor":
             return doctor(args)
         backend = make_backend(args.backend, args.host)
+        if args.verb == "docker":
+            return run_docker(backend, args)
         if args.verb == "begin":
             print(backend.begin())
             return 0
