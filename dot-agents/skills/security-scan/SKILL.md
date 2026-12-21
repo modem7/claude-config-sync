@@ -1,6 +1,6 @@
 ---
 name: security-scan
-description: Use when the user asks for a security scan, vulnerability scan or Claude Security run on a repo or branch. Runs the off-until-asked claude-security plugin in a separate headless Claude Code session with the plugin switched on for that one process only, then reports the findings. Nothing is left enabled afterwards.
+description: Use when the user asks for a security scan, vulnerability scan or Claude Security run on a repo or branch. Runs the off-until-asked claude-security plugin in a separate headless Claude Code session with the plugin switched on for that one process only, then reports the findings. Nothing is left enabled afterwards. Also runs the Cloudflare security-audit skill (multi-phase audit with independently checked findings) on request, fetched fresh each run, with Docker never run locally (the worker has none for jobs, and cannot run agents, so the agent runs locally).
 ---
 
 # Security scan
@@ -8,6 +8,10 @@ description: Use when the user asks for a security scan, vulnerability scan or C
 `claude-security@claude-plugins-official` is kept off (`integrations.json`, `off_until_asked`). This skill runs one scan in a child `claude -p` process. The plugin is enabled for that process only, through `--settings`, so the global `enabledPlugins` value is never changed and there is nothing to switch off afterwards. The child exits when the scan ends, which closes the session.
 
 Only scan code the user owns. The scan runs under the user's permissions and adds no isolation.
+
+## Which scanner
+
+Ask once, unless the user already named one: Claude Security (the steps below) or the Cloudflare `security-audit` skill (section "Cloudflare security-audit mode", after the Notes). Claude Security is the default and the cheaper one. Cloudflare is slower and costlier (about $17 to $51 and 1 to 2.5 h for a medium repo at effort `medium`) but verifies every finding with a second agent and can go deeper.
 
 ## Steps
 
@@ -79,3 +83,32 @@ It must show disabled. If it shows enabled, run `claude plugin disable claude-se
 - A scan that stops early can continue with `/claude-security continue the scan` in the same session, but this skill's child session has ended, so start a new scan instead.
 - To fix findings, the plugin's "Suggest patches" job writes patch files. That is a second, separate run; only do it when asked.
 - Headless auto mode may still refuse some of the plugin's script calls. If so the log says which; report it and offer to run the scan interactively with `/claude-security` instead.
+
+## Cloudflare security-audit mode
+
+Source: <https://github.com/cloudflare/security-audit-skill> (MIT). Nothing from it is stored in this repo or synced: fetch it fresh each run, so it is current and the scratch copy is removed afterwards. Only audit code the user owns.
+
+**Docker is never local, and the worker cannot run agents.** This PC has no Docker: never run `docker` here or install Docker Desktop. The claude-work worker (`linux-run`, five verbs, no secrets, no model credentials) is the only place for Docker, but a job there has no Docker socket, so it cannot run upstream's `docker build` or `containers/run.sh`, and it cannot run `claude -p` either. So the agent session runs locally, read-only on the target, from the scratch folder below. Upstream's container kit is not used. Anything in a run that needs Docker or Linux (the six-phase audit's sandbox for target code) goes through `linux-run` (`linux_run.py doctor` first; if `LINUX_RUN_HOST` is unset or the worker does not answer, say so and stop, with no local fallback). Never send a model API key to the worker. If the user insists on the container kit, stop: it needs a Docker-capable host and a key, which is the user's call.
+
+1. Choose the workflow and ask once. Unit review or diff review (the default) runs no target code and needs no Docker. Use the six-phase audit only if the user asks for sandboxed reproduction; its sandbox must run on the worker via `linux-run`, never locally; where that is not possible, findings stay `needs_validation`. The upstream skill asks before it starts agents; relay its estimate (agents, time, cost) to the user before saying yes.
+2. Fetch it into a new scratch directory (never the project folder or the target repo) and install a copy with links resolved, as upstream says:
+
+```bash
+W=$(mktemp -d); git clone --depth 1 https://github.com/cloudflare/security-audit-skill.git "$W/src"
+git -C "$W/src" rev-parse HEAD            # record this commit in your report
+mkdir -p "$W/run/.claude/skills" "$W/out"
+cp -rL "$W/src/skills/security-audit" "$W/run/.claude/skills/security-audit"
+```
+
+3. Run Claude Code from `$W/run`, outside the target, so the target's own instructions and settings do not load. Give the target by path and the output directory in the prompt (a headless run needs a permission mode that lets it read the target and write `$W/out`; do not use a mode that allows writes to the target):
+
+```bash
+cd "$W/run" && claude -p "security audit $TARGET_REPO, output to $W/out, at medium effort" \
+  --add-dir "$TARGET_REPO" --permission-mode auto --output-format text > "$W/out/run.log" 2>&1
+```
+
+   Run it in the background; do not poll. For high-stakes code upstream suggests a second unit pass or two runs merged with `final-report.cjs --also`; offer it, do not assume it.
+4. Read `$W/out/.../FINAL-REPORT.md` (or `REPORT.md` for six-phase) and summarise by severity with file and line, the verdicts (`confirmed` or `unclear`) and the "Facts for the owners" questions. Findings are model claims from reading code, not proof; say so. Copy the report folder out of `$W` to the scratchpad and give the user the full path: the report lists unfixed defects, so keep it private.
+5. Remove `$W`. If a worker session was used, run `linux_run.py end` for it.
+
+Not yet tested end to end here (the Claude Security mode is). If the child cannot see the skill or refuses calls, report the log and offer an interactive run instead.
