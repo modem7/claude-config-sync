@@ -83,7 +83,7 @@ Caps (the main guard against inflation; the lowest cap wins):
 
 - Never run or tested: at most `medium`.
 - A claim about an external library, API or CLI not checked against a current source: at most `medium`.
-- Risky tier with no independent review (`advisor`, `code-reviewer`, `shell-reviewer`): at most `medium`.
+- Risky tier with no independent review (`code-reviewer`, `shell-reviewer`): at most `medium`.
 - A check that was skipped, or `verify` not run where the repo has it: at most `medium`.
 - A check that failed and was not fixed: `low`.
 - Any listed assumption not yet verified: at most `medium`.

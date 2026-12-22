@@ -2,8 +2,6 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "env": {
     "ENABLE_STOP_REVIEW": "0",
-    "SECURITY_REVIEW_MODEL": "claude-sonnet-5-5",
-    "SG_AGENTIC_MODEL": "claude-sonnet-5-5",
     "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000",
     "ARCHIFY_UPDATE_CHECK_DISABLED": "1"
   },
@@ -242,7 +240,6 @@
       }
     }
   },
-  "advisorModel": "opus",
   "pluginConfigs": {},
   "theme": "dark",
   "remoteControlAtStartup": true,
