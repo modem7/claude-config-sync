@@ -695,12 +695,13 @@ Open the **Edit environment** screen: on claude.ai/code, or in the Claude app, o
 | **Setup script** | Paste the script below. It is a bash script that runs once when a new session starts, before Claude Code launches. **Choose file** loads a script from a file instead of pasting; pasting is easier on a phone. |
 | **Environment variables** | Optional. Only for a named cloud machine (see "Give the cloud machine its own config"). The setup script cannot read these, so it never relies on them. |
 
-Paste this into **Setup script**. Change `OWNER/REPO` on the `SYNC_REPO` line to your sync repo:
+Paste this into **Setup script**. Change `OWNER/REPO` on the `SYNC_REPO` line to your sync repo, with the same upper and lower case as on GitHub:
 
 ```bash
 #!/bin/bash
 # Apply the synced Claude config in this fresh container. The sync repo is the
-# checkout that has a machines/ folder. If the session did not include it, try to
+# checkout named after SYNC_REPO, else one that has a machines/ folder (a new
+# copy of the template has none yet). If the session did not include it, try to
 # clone it (this only works for a public repo). Always exits 0 so a problem never
 # blocks the session, but every problem prints a WARNING line, is appended to
 # ~/.claude/claude-config-sync.log (where `claude-sync.sh status` looks), and,
@@ -728,6 +729,11 @@ leave_note() {
   } > "$CLAUDE_MD" 2>/dev/null || true
 }
 find_sync() {
+  d="${SYNC_REPO##*/}"
+  if [ -f "$d/claude-sync.sh" ] && [ -d "$d/dot-claude" ]; then
+    echo "$d"
+    return 0
+  fi
   for d in */; do
     if [ -f "${d}claude-sync.sh" ] && [ -d "${d}machines" ]; then
       echo "${d%/}"
@@ -777,7 +783,7 @@ Then:
 
 The script is safe to paste as it is. It:
 
-- finds the sync repo by its `machines/` folder;
+- finds the sync repo by its folder name (the last part of `SYNC_REPO`), else by a `machines/` folder;
 - always exits 0, so it cannot stop a session from starting;
 - prints a `WARNING` line for each thing that goes wrong (clone failed, `remote` failed), appends it to `~/.claude/claude-config-sync.log` with a `claude-sync-hook: SetupScript exit=<code>` line that `claude-sync.sh status` reports in the next session once the synced hooks are in place, and, when no `CLAUDE.md` exists yet, writes a `CONFIG NOT APPLIED` one so Claude tells you (a failed `remote` after the apply leaves your `CLAUDE.md` alone);
 - gives the installs ten minutes (`timeout 600`), so a hung download cannot hold the session up;
@@ -800,6 +806,7 @@ The script is safe to paste as it is. It:
   - `--tools` installs `gh` (if missing) and `ccusage`; the Python packages for the agent-memory plugin are not part of it. `--tools` problems only print a warning.
   - `PLUGINS=full` on the machine runs the same plugin install after every apply, with no flag. See [Sync tiers](#sync-tiers).
 - **Not carried over:** credentials and MCP server logins.
+- **Not installed:** linters, test runners, browsers and fonts that your projects need (for example `bats`, `shellcheck`, `shfmt`, `rsvg-convert`, Python Playwright). The container image decides what is there, and its Playwright browser build may not match the version a project pins. `--tools` does not add them; put the install commands in the environment's setup script, after the block above and before its `exit 0`.
 - **A cloud session is told apart from a machine you own** by Claude Code's `CLAUDE_CODE_REMOTE=true` (or `CLAUDE_SYNC_REMOTE=1`; `CLAUDE_SYNC_REMOTE=0` turns it off).
   - There, `sync` and `pull` run as `remote`, and `push`, `bootstrap`, `override`, `profile`, `tier`, `machine` (except `machine NAME show`) and the installer are refused, so nothing is ever pushed.
   - That makes the synced session hooks safe in a container too, and one `settings.json` work everywhere.

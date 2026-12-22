@@ -100,6 +100,40 @@ def test_a_found_checkout_writes_no_fallback(script, tmp_path):
     assert "WARNING" not in r.stderr
 
 
+def _template_checkout(tmp_path: Path, name: str) -> Path:
+    """A copy of the template nobody has run the installer for: no machines/."""
+    work = tmp_path / "work" / name
+    (work / "dot-claude").mkdir(parents=True)
+    sh = work / "claude-sync.sh"
+    sh.write_text("#!/bin/sh\ntouch applied\n")
+    sh.chmod(0o755)
+    return work
+
+
+def test_the_sync_repo_checkout_is_found_without_a_machines_folder(script, tmp_path):
+    work = _template_checkout(tmp_path, "sync-repo")  # named like SYNC_REPO
+    r, md, _ = _run(script, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert (work / "applied").exists(), r.stderr
+    assert not md.exists() and "WARNING" not in r.stderr
+
+
+def test_the_named_checkout_wins_over_one_with_a_machines_folder(script, tmp_path):
+    work = _template_checkout(tmp_path, "sync-repo")
+    other = _template_checkout(tmp_path, "a-other")  # sorts first
+    (other / "machines").mkdir()
+    r, _, _ = _run(script, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert (work / "applied").exists() and not (other / "applied").exists()
+
+
+def test_another_copy_of_the_tool_is_not_taken_for_the_sync_repo(script, tmp_path):
+    other = _template_checkout(tmp_path, "claude-config-sync")
+    r, md, _ = _run(script, tmp_path)
+    assert not (other / "applied").exists()
+    assert md.read_text().splitlines()[0] == MARKER
+
+
 def _checkout(tmp_path: Path, rc: int, stderr: str = "boom") -> None:
     work = tmp_path / "work" / "repo"
     (work / "machines").mkdir(parents=True)
