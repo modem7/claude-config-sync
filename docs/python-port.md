@@ -100,6 +100,7 @@ The Windows job is the only place these run. Before the cutover, check it covers
 - The lock: `msvcrt.locking` on a 0-byte `claude-sync.flock`, a killed holder frees it, and the handle is not inherited by a child (`git gc`).
 - Junctions for `~/.claude/skills/<name>`: made, read, replaced and removed, never followed when deleting.
 - A read-only file in the way is overwritten, and a read-only tree is deleted.
+- A replace refused because the file is held open is retried, then fails (`test_replace.py`, simulated).
 - Previews (`--dry-run`, `status`, `diff`): a junction in a live tree or in the clone is not written through, read-only git objects do not stop the cleanup, and one dry run leaves everything unchanged (CI runs these four tests; the `TEMP` path mapping in messages and the file-symlink fallback are not checked).
 - Apply backups: a read-only live file is backed up then replaced, an old backup holding read-only files is pruned, a junction at `~/.claude/.claude-sync-backups` is refused before anything changes, and a backup path over 260 characters (W15).
 - Non-ASCII output redirected to a file or pipe in a legacy code page does not crash the run.

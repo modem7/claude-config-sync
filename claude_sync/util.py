@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -34,6 +35,23 @@ def printable(text: str) -> str:
     """text without control characters (ESC, BEL, line breaks...), so it
     can't move the cursor or hide part of a line when printed."""
     return "".join(ch for ch in text if ch.isprintable())
+
+
+# Windows refuses to replace a file another process has open (the desktop app
+# or a session reloading settings.json, a virus scanner), usually only briefly.
+_RETRY_REPLACE = os.name == "nt"
+_REPLACE_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)
+
+
+def replace(src: str | Path, dst: str | Path) -> None:
+    """os.replace, retried on Windows while dst is briefly held open."""
+    for wait in _REPLACE_WAITS if _RETRY_REPLACE else ():
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(src, dst)
 
 
 class Fail(Exception):

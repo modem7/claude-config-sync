@@ -58,7 +58,7 @@ jobs:
           python -m pytest -q --maxfail=5
           tests/py/test_secretscan.py tests/py/test_capture_secretscan.py
           tests/py/test_doctor_secretscan.py tests/py/test_safety.py
-          tests/py/test_syncfiles.py tests/py/test_publish.py
+          tests/py/test_syncfiles.py tests/py/test_replace.py tests/py/test_publish.py
           tests/py/test_pr.py tests/py/test_backups.py
           tests/py/test_gitattributes.py tests/py/test_gitattributes_check.py
           tests/py/test_skill_agent_files.py tests/py/test_safejson.py

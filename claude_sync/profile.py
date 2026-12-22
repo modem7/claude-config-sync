@@ -68,7 +68,7 @@ from pathlib import Path
 
 from claude_sync import machineconf, overlay
 from claude_sync.syncfiles import TMP_SUFFIX, Backup, _copy_file, _remove, _warn, mirror, sync_capture
-from claude_sync.util import Fail, check_real_dir
+from claude_sync.util import Fail, check_real_dir, replace
 
 KINDS = ("agents", "hooks", "skills")
 MARKER = b"<!-- claude-sync:profile-append -->"
@@ -386,7 +386,7 @@ def _write_bytes(path: Path, data: bytes) -> None:
             f.write(data)
         if path.exists():
             os.chmod(tmp, stat.S_IMODE(path.stat().st_mode))
-        os.replace(tmp, path)
+        replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

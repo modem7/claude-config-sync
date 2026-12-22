@@ -54,7 +54,7 @@ from claude_sync import (
 )
 from claude_sync.lock import DEFAULT_WAIT, SyncLock
 from claude_sync.memorypath import long_name_warning, resolve_memory_dir
-from claude_sync.util import Fail, printable, redact, run
+from claude_sync.util import Fail, printable, redact, replace, run
 
 MIN_GIT = (2, 40)
 
@@ -152,7 +152,7 @@ def _write_atomic(path: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        os.replace(tmp, path)
+        replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -2212,18 +2212,41 @@ def integrate_current_branch(ctx: SyncCtx) -> None:
 # ── apply ────────────────────────────────────────────────────────────────
 
 
-def apply_settings_overlay(ctx: SyncCtx) -> None:
-    """Layers this machine's override (if any) over the shared settings.json
-    that sync_apply just copied into place, and records what was layered."""
+def _layer_settings(ctx: SyncCtx, tmp: Path) -> tuple[Path | None, bytes | None]:
+    """(file holding shared * override, the override's bytes), or (None, None)
+    when this machine has no override or there are no shared settings."""
     override = overlay.overlay_path(ctx.repo, current_profile(ctx))
-    stamp = applied_override_stamp(ctx)
     shared = ctx.repo / "dot-claude" / "settings.json"
     if not override.is_file() or not shared.is_file():
+        return None, None
+    data = override.read_bytes()
+    merged = tmp / "settings.json"
+    merged.write_bytes(overlay.merge_files(shared, override))
+    # The shared file's times, so an unchanged result leaves live's mtime alone.
+    # 0600 as the override layering has always left it.
+    shutil.copystat(shared, merged)
+    merged.chmod(0o600)
+    return merged, data
+
+
+def _record_override(ctx: SyncCtx, override: bytes | None) -> None:
+    """Records what the apply layered on settings.json."""
+    stamp = applied_override_stamp(ctx)
+    if override is None:
         stamp.unlink(missing_ok=True)
-        return
-    merged = overlay.merge_files(shared, override)
-    _write_atomic(ctx.claude_home / "settings.json", merged)
-    _write_atomic(stamp, override.read_bytes())
+    else:
+        _write_atomic(stamp, override)
+
+
+def apply_settings_overlay(ctx: SyncCtx) -> None:
+    """Layers the override over an already copied settings.json. Apply itself
+    does not use this: it is for the config-sync-checker agent's script, whose
+    installed copy runs against the clone's newer code until the next pull."""
+    with tempfile.TemporaryDirectory(prefix="claude-sync-", ignore_cleanup_errors=True) as tmp:
+        settings, override = _layer_settings(ctx, Path(tmp))
+        if settings is not None:
+            _write_atomic(ctx.claude_home / "settings.json", settings.read_bytes())
+    _record_override(ctx, override)
 
 
 def expected_local_settings(ctx: SyncCtx) -> bytes:
@@ -2263,12 +2286,18 @@ def apply_local_config(
             backups_root(ctx), ((ctx.claude_home, ""), (ctx.agents_home, ".agents/"))
         )
         backup.check()
-    profile.profile_unapply(ctx.claude_home, ctx.agents_home, backup)
-    syncfiles.sync_apply(
-        ctx.repo, ctx.claude_home, ctx.agents_home, mirror=mirror, memory_dir=memory_dir,
-        memory_mirror=memory_mirror, backup=backup,
-    )
-    apply_settings_overlay(ctx)
+    # Merged before anything live changes, and written in one step: a run that
+    # stops part-way must not leave settings.json without the override's keys,
+    # which the next capture would record as deletions.
+    # A scanner holding the temp file must not stop the apply on the way out.
+    with tempfile.TemporaryDirectory(prefix="claude-sync-", ignore_cleanup_errors=True) as tmp:
+        settings, override = _layer_settings(ctx, Path(tmp))
+        profile.profile_unapply(ctx.claude_home, ctx.agents_home, backup)
+        syncfiles.sync_apply(
+            ctx.repo, ctx.claude_home, ctx.agents_home, mirror=mirror, memory_dir=memory_dir,
+            memory_mirror=memory_mirror, backup=backup, settings=settings,
+        )
+    _record_override(ctx, override)
     if mcp is not None:
         mcpsync.apply(
             claude_json_path(ctx), ctx.repo, mcp, mcp_backups_root(ctx), mcpsync.default_say

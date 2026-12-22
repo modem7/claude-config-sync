@@ -9,6 +9,7 @@ fake gh.
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import signal
@@ -1503,6 +1504,46 @@ def test_a_missing_pool_skill_fails_apply_before_the_machine_changes(world):
     assert sorted(p.relative_to(stamp).as_posix() for p in stamp.rglob("*")) == stamp_before
 
 
+def test_an_apply_that_stops_part_way_keeps_the_override_in_live_settings(world, monkeypatch):
+    a = _override_machine(world)
+    live = a.claude / "settings.json"
+    before = json.loads(live.read_bytes())
+
+    def failing(*args, **kwargs):
+        raise PermissionError("held open")
+
+    with monkeypatch.context() as m:
+        m.setattr(gitflow.syncfiles, "_mirror", failing)
+        with pytest.raises(PermissionError):
+            gitflow.apply_local_config(a.ctx(), None)
+
+    assert json.loads(live.read_bytes()) == before
+
+
+def test_a_sync_after_a_part_way_apply_does_not_record_override_deletions(world, monkeypatch):
+    a = _override_machine(world)
+    override = next((a.repo / "machines").glob("*.settings.json"))
+    before = json.loads(override.read_bytes())
+
+    def failing(*args, **kwargs):
+        raise PermissionError("held open")
+
+    with monkeypatch.context() as m:
+        m.setattr(gitflow.syncfiles, "_mirror", failing)
+        with pytest.raises(PermissionError):
+            gitflow.apply_local_config(a.ctx(), None)
+    world.ok(a, "sync")
+
+    assert json.loads(override.read_bytes()) == before
+
+
+def test_the_config_sync_checker_script_uses_only_names_that_exist():
+    agent = Path(__file__).resolve().parents[2] / "dot-claude" / "agents" / "config-sync-checker.md"
+    names = set(re.findall(r"\bgitflow\.(\w+)", agent.read_text(encoding="utf-8")))
+    assert "apply_settings_overlay" in names
+    assert [n for n in sorted(names) if not hasattr(gitflow, n)] == []
+
+
 def test_an_owned_entry_moved_then_push_then_a_live_edit_keeps_both(world):
     """push never applies, so live still holds the old owned entry: the
     snapshot must record that, not the moved clone's version."""
@@ -1523,7 +1564,7 @@ def test_an_owned_entry_moved_then_push_then_a_live_edit_keeps_both(world):
 
 # ── process counts ───────────────────────────────────────────────────────
 # Each git or PowerShell start costs hundreds of ms on a loaded Windows PC,
-# and the sync hooks have 20 s.
+# and the sync hooks have a time limit.
 
 
 def _count_git(monkeypatch) -> list[list[str]]:

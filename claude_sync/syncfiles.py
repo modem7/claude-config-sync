@@ -34,7 +34,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from claude_sync.util import Fail, check_real_dir
+from claude_sync.util import Fail, check_real_dir, replace
 
 GITKEEP = ".gitkeep"
 # Suffix of our own in-flight temp files. Leftovers (a killed run) are never
@@ -413,7 +413,7 @@ def _copy_file(
         # os.replace cannot overwrite a read-only file on Windows.
         if os.name == "nt" and os.path.lexists(dst):
             _make_writable(dst)
-        os.replace(tmp, dst)
+        replace(tmp, dst)
     except BaseException:
         try:
             _remove(tmp)
@@ -596,8 +596,13 @@ def sync_apply(
     memory_dir: Path | None,
     memory_mirror: bool | None = None,
     backup: Backup | None = None,
+    settings: Path | None = None,
 ) -> None:
     """Copy repo config out to the live paths (bash sync_apply).
+
+    `settings` is copied to settings.json in place of the repo's shared one
+    (the machine override already layered on), so the live file never holds
+    the shared copy alone.
 
     With a backup, every live file this overwrites with other bytes or
     deletes is copied into it first (the caller runs backup.finish).
@@ -625,8 +630,11 @@ def sync_apply(
         memory_dir = Path(memory_dir)
         memory_dir.mkdir(parents=True, exist_ok=True)
     for live, in_repo in _FILES:
-        if (repo / in_repo).is_file():
-            _copy_file(repo / in_repo, claude_home / live, backup=backup)
+        source = repo / in_repo
+        if live == "settings.json" and settings is not None:
+            source = settings
+        if source.is_file():
+            _copy_file(source, claude_home / live, backup=backup)
         _sweep_tmp(claude_home, f".{live}.")
     for kind, live, in_repo in _pairs(claude_home, agents_home, repo):
         if in_repo.is_dir():

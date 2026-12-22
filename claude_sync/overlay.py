@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from claude_sync.syncfiles import TMP_SUFFIX
-from claude_sync.util import Fail, check_real_dir
+from claude_sync.util import Fail, check_real_dir, replace
 
 PathT = tuple[str | int, ...]
 
@@ -86,7 +86,7 @@ def _write(path: Path, data: bytes) -> None:
             os.chmod(tmp_name, path.stat().st_mode & 0o7777)
         else:
             os.chmod(tmp_name, 0o644)
-        os.replace(tmp_name, path)
+        replace(tmp_name, path)
     except BaseException:
         try:
             os.unlink(tmp_name)
