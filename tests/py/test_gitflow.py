@@ -776,12 +776,13 @@ def test_a_refused_merge_keeps_a_profile_edit_for_the_next_capture(world):
     world.sync_as(a, "sync")
     assert (a.claude / "agents" / "helper.md").read_bytes() == b"host-a helper\n"
     _move_clone(world, a, {"dot-claude/CLAUDE.md": b"# shared, from elsewhere\n"})
-    (a.claude / "CLAUDE.md").write_text("# shared, edited here\n")
+    (a.claude / "CLAUDE.md").write_bytes(b"# shared, edited here\n")
     (a.claude / "agents" / "helper.md").write_bytes(b"host-a helper, edited\n")
     rc, out = world.run(a, "sync")
     assert rc == 1 and "refusing to capture" in out
     assert _clean_clone(a)
-    (a.claude / "CLAUDE.md").write_text("# shared, from elsewhere\n")
+    # write_bytes: synced files compare byte for byte, and write_text writes CRLF on Windows
+    (a.claude / "CLAUDE.md").write_bytes(b"# shared, from elsewhere\n")
     world.ok(a, "sync")
     got = effective_show(a.repo, a.host, "machines/host-a/agents/helper.md")
     assert got == "host-a helper, edited\n"
