@@ -931,7 +931,7 @@ def test_a_secret_in_a_merged_edit_is_held_and_never_reaches_git(world):
     _move_clone(world, a, {"dot-claude/CLAUDE.md": "".join(theirs).encode()})
     mine = list(lines)
     mine[10] = f"line 10 uses {token}\n"
-    (a.claude / "CLAUDE.md").write_text("".join(mine))
+    (a.claude / "CLAUDE.md").write_bytes("".join(mine).encode())
     rc, out = world.run(a, "sync")
     assert rc == 1 and "held back" in out
     assert token not in out
@@ -944,7 +944,7 @@ def test_a_secret_in_a_merged_edit_is_held_and_never_reaches_git(world):
         assert token.encode() not in objects
     # Once the secret is gone the merge goes through.
     mine[10] = "line 10, edited here\n"
-    (a.claude / "CLAUDE.md").write_text("".join(mine))
+    (a.claude / "CLAUDE.md").write_bytes("".join(mine).encode())
     world.ok(a, "sync")
     want = list(lines)
     want[1], want[10] = theirs[1], mine[10]
