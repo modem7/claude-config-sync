@@ -84,6 +84,9 @@ class SyncCtx:
     sync_start: str = ""  # SYNC_START: the pending state at the start of the run
     _lock: SyncLock | None = field(default=None, repr=False)
     _long_path_warned: bool = field(default=False, repr=False)
+    # Looked up once per run: process starts are slow on a loaded Windows PC.
+    _git_dir: str = field(default="", repr=False)
+    _running_profiles: list[Path] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         self.repo = Path(self.repo)
@@ -196,14 +199,27 @@ def has_sync_branch(ctx: SyncCtx, *, new_process_group: bool = False) -> bool:
 def effective_commit(ctx: SyncCtx, *, new_process_group: bool = False) -> str:
     """The sync branch tip when this machine has pending changes, else HEAD."""
     group = {"new_process_group": new_process_group}
+    ref = f"refs/heads/{sync_branch(ctx.hostname)}"
+    # One git call for both. HEAD goes first: --revs-only prints nothing at all
+    # when the first name does not resolve, and drops a later one that does not.
+    # Not for a hostname ending like `git describe` output (-1-gbbd7): rev-parse
+    # would read a missing branch of that name as the commit bbd7.
+    if not re.search(r"-g[0-9a-fA-F]{4,}$", ctx.hostname):
+        listed = _git(ctx, "rev-parse", "--revs-only", "HEAD", f"{ref}^{{commit}}", **group)
+        shas = listed.stdout.split()
+        if listed.returncode == 0 and shas:
+            return shas[-1]
+    # Ask for each on its own (such a hostname, or no HEAD commit yet).
     if has_sync_branch(ctx, **group):
-        return _out(ctx, "rev-parse", f"refs/heads/{sync_branch(ctx.hostname)}", **group)
+        return _out(ctx, "rev-parse", ref, **group)
     return _out(ctx, "rev-parse", "HEAD", **group)
 
 
 def git_path(ctx: SyncCtx, name: str) -> Path:
     """An absolute path inside the clone's git dir."""
-    return Path(_out(ctx, "rev-parse", "--absolute-git-dir")) / name
+    if not ctx._git_dir:
+        ctx._git_dir = _out(ctx, "rev-parse", "--absolute-git-dir")
+    return Path(ctx._git_dir) / name
 
 
 def tree_of(ctx: SyncCtx, rev: str) -> str:
@@ -317,7 +333,12 @@ def desktop_profiles(ctx: SyncCtx) -> list[Path]:
     except (OSError, RuntimeError):
         real = False
     explicit = machineconf.read_machine_desktop_profiles(ctx.repo, ctx.hostname) if real else []
-    scan = desktopmcp.running_profile_dirs if real and sys.platform == "win32" else None
+    def running() -> list[Path]:
+        if ctx._running_profiles is None:
+            ctx._running_profiles = desktopmcp.running_profile_dirs()
+        return ctx._running_profiles
+
+    scan = running if real and sys.platform == "win32" else None
     return desktopmcp.discover(home, sys.platform, explicit, scan=scan)
 
 

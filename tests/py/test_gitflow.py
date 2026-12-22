@@ -1519,3 +1519,112 @@ def test_an_owned_entry_moved_then_push_then_a_live_edit_keeps_both(world):
     world.ok(a, "sync")
     got = effective_show(a.repo, a.host, "machines/host-a/agents/helper.md")
     assert "l1 upstream" in got and "l5 mine" in got
+
+
+# ── process counts ───────────────────────────────────────────────────────
+# Each git or PowerShell start costs hundreds of ms on a loaded Windows PC,
+# and the sync hooks have 20 s.
+
+
+def _count_git(monkeypatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+    real = gitflow.run
+
+    def counting(argv, **kwargs):
+        calls.append(argv)
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(gitflow, "run", counting)
+    return calls
+
+
+def test_effective_commit_is_head_in_one_git_call(world, monkeypatch):
+    a = world.machine("a")
+    ctx = a.ctx()
+    head = rev(a.repo, "HEAD")
+    calls = _count_git(monkeypatch)
+    assert gitflow.effective_commit(ctx) == head
+    assert len(calls) == 1
+
+
+def test_effective_commit_is_the_sync_branch_tip_in_one_git_call(world, monkeypatch):
+    a = world.machine("a")
+    ctx = a.ctx()
+    head = rev(a.repo, "HEAD")
+    tip = git("-C", a.repo, "commit-tree", "-p", head, "-m", "pending", f"{head}^{{tree}}").stdout.strip()
+    git("-C", a.repo, "update-ref", f"refs/heads/{gitflow.sync_branch(ctx.hostname)}", tip)
+    calls = _count_git(monkeypatch)
+    assert gitflow.effective_commit(ctx) == tip
+    assert len(calls) == 1
+
+
+def test_effective_commit_fails_on_a_clone_with_no_commit(tmp_path):
+    repo = tmp_path / "empty"
+    git("init", "-q", repo)
+    ctx = SyncCtx(repo=repo, claude_home=tmp_path / "c", agents_home=tmp_path / "a", hostname="host-a")
+    with pytest.raises(Fail):
+        gitflow.effective_commit(ctx)
+
+
+@pytest.mark.parametrize("content", ["", "garbage\n", "1" * 40 + "\n"], ids=["empty", "garbage", "missing"])
+def test_effective_commit_ignores_a_broken_sync_ref(world, content):
+    a = world.machine("a")
+    ctx = a.ctx()
+    head = rev(a.repo, "HEAD")
+    ref = a.repo / ".git" / "refs" / "heads" / gitflow.sync_branch(ctx.hostname)
+    ref.parent.mkdir(parents=True, exist_ok=True)
+    ref.write_text(content, encoding="utf-8", newline="\n")
+    assert gitflow.effective_commit(ctx) == head
+
+
+def test_effective_commit_reads_a_packed_sync_branch(world):
+    a = world.machine("a")
+    ctx = a.ctx()
+    head = rev(a.repo, "HEAD")
+    tip = git("-C", a.repo, "commit-tree", "-p", head, "-m", "pending", f"{head}^{{tree}}").stdout.strip()
+    git("-C", a.repo, "update-ref", f"refs/heads/{gitflow.sync_branch(ctx.hostname)}", tip)
+    git("-C", a.repo, "pack-refs", "--all")
+    assert gitflow.effective_commit(ctx) == tip
+
+
+def test_effective_commit_does_not_read_a_hostname_as_a_commit_id(world):
+    a = world.machine("a")
+    ctx = a.ctx()
+    head = rev(a.repo, "HEAD")
+    old = git("-C", a.repo, "commit-tree", "-m", "old", f"{head}^{{tree}}").stdout.strip()
+    ctx.hostname = f"host-1-g{old[:12]}"
+    assert gitflow.effective_commit(ctx) == head
+
+
+def test_effective_commit_is_the_sync_branch_when_head_has_no_commit(world):
+    a = world.machine("a")
+    ctx = a.ctx()
+    head = rev(a.repo, "HEAD")
+    git("-C", a.repo, "update-ref", f"refs/heads/{gitflow.sync_branch(ctx.hostname)}", head)
+    git("-C", a.repo, "symbolic-ref", "HEAD", "refs/heads/unborn")
+    assert gitflow.effective_commit(ctx) == head
+
+
+def test_the_git_dir_is_looked_up_once_per_run(world, monkeypatch):
+    a = world.machine("a")
+    ctx = a.ctx()
+    calls = _count_git(monkeypatch)
+    assert gitflow.git_path(ctx, "one").parent == gitflow.git_path(ctx, "two").parent
+    assert len(calls) == 1
+
+
+def test_running_desktop_profiles_are_scanned_once_per_run(world, monkeypatch):
+    a = world.machine("a")
+    ctx = a.ctx()
+    scans: list[int] = []
+
+    def scan():
+        scans.append(1)
+        return []
+
+    monkeypatch.setattr(gitflow.desktopmcp, "running_profile_dirs", scan)
+    monkeypatch.setattr(gitflow.Path, "home", classmethod(lambda cls: ctx.claude_home.parent))
+    monkeypatch.setattr(gitflow.sys, "platform", "win32")
+    gitflow.desktop_profiles(ctx)
+    gitflow.desktop_profiles(ctx)
+    assert len(scans) == 1
