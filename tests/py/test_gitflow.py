@@ -1669,3 +1669,125 @@ def test_running_desktop_profiles_are_scanned_once_per_run(world, monkeypatch):
     gitflow.desktop_profiles(ctx)
     gitflow.desktop_profiles(ctx)
     assert len(scans) == 1
+
+
+def _profile_owns_entries(world):
+    """Machine a, synced, with a profile that replaces one entry of each kind."""
+    world.seed_profiles()
+    # Not guard.sh: Windows never applies *.sh hooks.
+    world.commit_on_origin({"dot-claude/hooks/tool.py": b"shared tool\n"}, "shared hook")
+    a = world.machine("a")
+    pa = a.repo / "machines" / "host-a"
+    _write_file(pa / "agents" / "helper.md", b"host-a helper\n")
+    _write_file(pa / "hooks" / "tool.py", b"host-a tool\n")
+    _write_file(pa / "skills" / "shared-skill" / "SKILL.md", b"host-a skill\n")
+    world.sync_as(a, "sync")
+    return a
+
+
+def _stop_after_the_mirrors(monkeypatch, ctx) -> None:
+    real = gitflow.syncfiles.sync_apply
+
+    def mirrors_then_fail(*args, **kwargs):
+        real(*args, **kwargs)
+        raise PermissionError("hook held open")
+
+    with monkeypatch.context() as m:
+        m.setattr(gitflow.syncfiles, "sync_apply", mirrors_then_fail)
+        with pytest.raises(PermissionError):
+            gitflow.apply_local_config(ctx, None)
+
+
+_OWNED = (
+    ("claude", "agents/helper.md", b"host-a helper\n"),
+    ("claude", "hooks/tool.py", b"host-a tool\n"),
+    ("agents", "skills/shared-skill/SKILL.md", b"host-a skill\n"),
+)
+
+
+def test_a_sync_after_a_part_way_apply_does_not_overwrite_the_profile(world, monkeypatch):
+    """Risks row 72: apply must not leave the shared copy of a profile-owned
+    entry live, or the next capture writes it over the profile's."""
+    a = _profile_owns_entries(world)
+    _stop_after_the_mirrors(monkeypatch, a.ctx())
+    for home, rel, data in _OWNED:
+        assert (getattr(a, home) / rel).read_bytes() == data, rel
+    world.sync_as(a, "sync")
+    for home, rel, data in _OWNED:
+        assert (a.repo / "machines" / "host-a" / rel).read_bytes() == data, rel
+
+
+def test_a_local_edit_after_a_part_way_apply_still_reaches_the_profile(world, monkeypatch):
+    a = _profile_owns_entries(world)
+    _stop_after_the_mirrors(monkeypatch, a.ctx())
+    (a.claude / "agents" / "helper.md").write_bytes(b"edited on host-a\n")
+    world.sync_as(a, "sync")
+    assert (a.repo / "machines/host-a/agents/helper.md").read_bytes() == b"edited on host-a\n"
+    assert (a.repo / "dot-claude/agents/helper.md").read_bytes() == b"shared helper\n"
+
+
+@pytest.mark.parametrize("marker", [False, True], ids=["dropped", "disabled"])
+def test_an_entry_the_profile_no_longer_replaces_is_restored(world, marker):
+    a = _profile_owns_entries(world)
+    agents = a.repo / "machines" / "host-a" / "agents"
+    (agents / "helper.md").unlink()
+    if marker:
+        (agents / "helper.md.disabled").write_bytes(b"")
+    gitflow.apply_local_config(a.ctx(), None)
+    live = a.claude / "agents" / "helper.md"
+    assert not live.exists() if marker else live.read_bytes() == b"shared helper\n"
+
+
+def test_a_recreated_disabled_entry_is_backed_up_before_apply_removes_it(world):
+    a = _profile_owns_entries(world)
+    agents = a.repo / "machines" / "host-a" / "agents"
+    (agents / "helper.md").unlink()
+    (agents / "helper.md.disabled").write_bytes(b"")
+    gitflow.apply_local_config(a.ctx(), None)
+    live = a.claude / "agents" / "helper.md"
+    live.write_bytes(b"made by hand\n")
+    ctx = a.ctx()
+    gitflow.apply_local_config(ctx, None)
+    assert not live.exists()
+    saved = [p.read_bytes() for p in gitflow.backups_root(ctx).rglob("helper.md")]
+    assert b"made by hand\n" in saved
+
+
+def test_switching_profile_back_after_a_part_way_apply_keeps_the_entry(world, monkeypatch):
+    a = _profile_owns_entries(world)
+    conf = a.repo / "machines" / "host-a.conf"
+    before = conf.read_bytes()
+    conf.write_bytes(before + b"PROFILE=other\n")
+    _stop_after_the_mirrors(monkeypatch, a.ctx())
+    conf.write_bytes(before)
+    world.sync_as(a, "sync")
+    for home, rel, data in _OWNED:
+        assert (a.repo / "machines" / "host-a" / rel).read_bytes() == data, rel
+
+
+def test_a_half_removed_skill_is_not_captured_into_the_profile(world, monkeypatch):
+    """A file held open stops the removal of a dropped skill part-way."""
+    a = _profile_owns_entries(world)
+    skill = a.repo / "machines" / "host-a" / "skills" / "shared-skill"
+    _write_file(skill / "extra.md", b"host-a extra\n")
+    world.sync_as(a, "sync")
+    live = a.agents / "skills" / "shared-skill"
+    real = gitflow.profile._remove
+
+    def held_open(path):
+        if Path(path) == live:
+            (live / "SKILL.md").unlink()
+            raise PermissionError("held open")
+        real(path)
+
+    conf = a.repo / "machines" / "host-a.conf"
+    before = conf.read_bytes()
+    conf.write_bytes(before + b"PROFILE=other\n")
+    with monkeypatch.context() as m:
+        m.setattr(gitflow.profile, "_remove", held_open)
+        with pytest.raises(Fail):
+            gitflow.apply_local_config(a.ctx(), None)
+    conf.write_bytes(before)
+    world.sync_as(a, "sync")
+    assert (skill / "SKILL.md").read_bytes() == b"host-a skill\n"
+    assert (live / "SKILL.md").read_bytes() == b"host-a skill\n"

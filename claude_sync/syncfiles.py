@@ -618,10 +618,10 @@ def sync_apply(
     overrides `mirror` for memory only (None: same as `mirror`), so memory
     can be merged in while the rest is mirrored.
 
-    `profile_excludes` (same shape as for sync_capture) defaults to none, and
-    the CLI passes none, matching bash: profile_unapply removes owned entries
-    so that this call restores the shared copy. Passing owned names here
-    would stop that restore.
+    `profile_excludes` (same shape as for sync_capture) names entries this
+    call neither copies nor deletes. Apply passes profile_kept_names; any
+    other owned entry was removed by profile_unapply, so that this call
+    restores the shared copy.
     """
     repo, claude_home, agents_home = map(Path, (repo, claude_home, agents_home))
     for _kind, live, _repo_dir in _pairs(claude_home, agents_home, repo):

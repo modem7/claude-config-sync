@@ -2292,10 +2292,13 @@ def apply_local_config(
     # A scanner holding the temp file must not stop the apply on the way out.
     with tempfile.TemporaryDirectory(prefix="claude-sync-", ignore_cleanup_errors=True) as tmp:
         settings, override = _layer_settings(ctx, Path(tmp))
-        profile.profile_unapply(ctx.claude_home, ctx.agents_home, backup)
+        # Entries the profile writes anyway never hold the shared copy live.
+        kept = profile.profile_kept_names(ctx.repo, ctx.claude_home, prof)
+        profile.profile_unapply(ctx.claude_home, ctx.agents_home, backup, kept)
         syncfiles.sync_apply(
             ctx.repo, ctx.claude_home, ctx.agents_home, mirror=mirror, memory_dir=memory_dir,
             memory_mirror=memory_mirror, backup=backup, settings=settings,
+            profile_excludes=kept,
         )
     _record_override(ctx, override)
     if mcp is not None:
@@ -2316,11 +2319,9 @@ def do_apply(ctx: SyncCtx) -> None:
     """Applies the clone's effective state to the live config and records it.
 
     INT, TERM and HUP are held off until the record is written (unlike
-    bash), as for materialise: a stop between profile_unapply and
-    profile_apply would leave live with the shared copy of a profile-owned
-    entry, which the next capture would write into the profile. A signal
-    that arrived meanwhile ends the run afterwards with 130 / 143 / 129.
-    Power loss is not covered.
+    bash), as for materialise, so that live and the record of what was
+    applied stay in step. A signal that arrived meanwhile ends the run
+    afterwards with 130 / 143 / 129. Power loss is not covered.
 
     Memory follows memory_mode: left alone on the basic tier, merged in
     without deleting while adopting it after a switch to full.

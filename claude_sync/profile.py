@@ -430,28 +430,65 @@ def profile_append_block(data: bytes) -> bytes | None:
 # ── apply / unapply ──────────────────────────────────────────────────────
 
 
-def profile_unapply(claude_home: Path, agents_home: Path, backup: Backup | None = None) -> None:
+def profile_kept_names(repo: Path, claude_home: Path, profile: str) -> dict[str, set[str]]:
+    """Per kind, the names the last apply owned that applying `profile` will
+    rewrite or remove again. Apply must neither remove them nor mirror the
+    shared copy over them: a run that stopped in between would leave the
+    shared copy live under a stamp that says the profile's was applied, and
+    the next capture would write it into the profile."""
+
+    def owned(d: Path, kind: str) -> set[str]:
+        names = {*profile_entries(d, kind), *profile_disabled(d, kind)}
+        if kind == "skills":
+            names.update(profile_used(d))
+        return names
+
+    stamp, pdir = profile_stamp_dir(claude_home), profile_dir(repo, profile)
+    return {
+        kind: {n for n in owned(stamp, kind) & owned(pdir, kind) if not _skipped(kind, n)}
+        for kind in KINDS
+    }
+
+
+def profile_unapply(
+    claude_home: Path,
+    agents_home: Path,
+    backup: Backup | None = None,
+    keep: dict[str, set[str]] | None = None,
+) -> None:
     _guard(
         "remove the applied profile entries",
         "nothing in the repo was changed.",
-        _unapply, claude_home, agents_home, backup,
+        _unapply, claude_home, agents_home, backup, keep or {},
     )
 
 
-def _unapply(claude_home: Path, agents_home: Path, backup: Backup | None = None) -> None:
+def _unapply(
+    claude_home: Path, agents_home: Path, backup: Backup | None, keep: dict[str, set[str]]
+) -> None:
     """Before sync_apply: remove the live copies of the entries the last
     apply put in place, so sync_apply restores the shared version afresh.
-    The stamp itself stays until the next profile_apply. With a backup, each
-    entry is saved first (backup.finish drops it if apply puts it back)."""
+    Names in keep (profile_kept_names) stay: profile_apply replaces them.
+    The stamp itself stays until the next profile_apply, but a removed
+    entry's record becomes a .disabled marker: the name stays owned, with no
+    snapshot left for capture to mistake the shared copy for an edit of.
+    With a backup, each entry is saved first, kept ones too (backup.finish
+    drops it if apply puts it back)."""
     stamp = profile_stamp_dir(claude_home)
     if not stamp.is_dir():
         return
     for kind in KINDS:
         live = profile_live_dir(claude_home, agents_home, kind)
-        for name in profile_entries(stamp, kind):
+        entries, kept = set(profile_entries(stamp, kind)), keep.get(kind, set())
+        for name in sorted(entries | kept):
             if backup is not None:
                 backup.save(live / name)
-            _remove(live / name)
+            if name not in kept:
+                # Record first: a removal that stops half way must not leave
+                # a snapshot that the rest reads as an edit of.
+                _write_bytes(stamp / kind / (name + DISABLED), b"")
+                _remove(stamp / kind / name)
+                _remove(live / name)
 
 
 def _refuse_linked_profile(repo: Path, profile: str, outcome: str) -> None:
