@@ -1563,6 +1563,38 @@ def test_an_owned_entry_moved_then_push_then_a_live_edit_keeps_both(world):
     assert "l1 upstream" in got and "l5 mine" in got
 
 
+def _seed_attributes(world: World) -> None:
+    """The real rules: files under machines/ are stored with LF."""
+    real = Path(__file__).resolve().parents[2] / ".gitattributes"
+    world.commit_on_origin({".gitattributes": real.read_bytes()}, "attributes")
+
+
+@pytest.mark.parametrize("mine", [b"l5 mine", b"l5"], ids=["edited", "line-endings-only"])
+def test_an_owned_file_saved_as_crlf_still_merges_with_the_moved_clone(world, mine):
+    """git stores machines/ with LF, so a CRLF live copy is not a change to
+    every line."""
+    world.seed_profiles()
+    _seed_attributes(world)
+    a = world.machine("a")
+    owned = a.repo / "machines" / "host-a" / "agents"
+    owned.mkdir(parents=True)
+    (owned / "helper.md").write_bytes(b"l1\nl2\nl3\nl4\nl5\n")
+    world.sync_as(a, "sync")
+    rel = "machines/host-a/agents/helper.md"
+    _move_clone(world, a, {rel: b"l1 upstream\nl2\nl3\nl4\nl5\n"})
+    live = a.claude / "agents" / "helper.md"
+    live.write_bytes(b"l1\r\nl2\r\nl3\r\nl4\r\n" + mine + b"\r\n")
+
+    assert MERGED in world.ok(a, "sync")
+
+    merged = b"l1 upstream\nl2\nl3\nl4\n" + mine + b"\n"
+    assert effective_show(a.repo, a.host, rel) == merged.decode()
+    assert live.read_bytes() == merged.replace(b"\n", b"\r\n")  # still CRLF
+    out = world.ok(a, "sync")
+    assert "refusing" not in out
+    assert effective_show(a.repo, a.host, rel) == merged.decode()
+
+
 # ── process counts ───────────────────────────────────────────────────────
 # Each git or PowerShell start costs hundreds of ms on a loaded Windows PC,
 # and the sync hooks have a time limit.

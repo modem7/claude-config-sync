@@ -37,10 +37,11 @@ use the pool.
   profile holds no copy of it.
 
 CLAUDE.md is handled as bytes. The marker is a whole line: the first line
-whose bytes are exactly MARKER (a CRLF marker line does not match, as with
-bash's `grep -x`). Apply appends `\\n<marker>\\n` plus CLAUDE.append.md;
-strip cuts just before the newline in front of the marker, so the shared
-text round-trips byte for byte whatever its line endings.
+that is MARKER, with or without a CR (an editor may save the live file as
+CRLF). Apply appends `\\n<marker>\\n` plus CLAUDE.append.md; strip cuts just
+before the line ending in front of the marker (CRLF if the marker line has a
+CR), so the shared text round-trips byte for byte whatever its line endings.
+No byte on either side of the cut is converted.
 
 The stamp's layout is the same as bash's, so bash and Python runs can take
 turns on one machine.
@@ -400,31 +401,32 @@ def _rename(src: Path, dst: Path) -> None:
     os.rename(src, dst)
 
 
-def _marker_offset(data: bytes) -> int | None:
-    """Byte offset of the first line that is exactly MARKER, or None."""
+def _find_marker(data: bytes) -> tuple[int, int] | None:
+    """(end of the shared text, start of the block) around the first marker
+    line, or None."""
     offset = 0
     for line in data.split(b"\n"):
-        if line == MARKER:
-            return offset
+        if line in (MARKER, MARKER + b"\r"):
+            end = max(offset - 1, 0)
+            # A CRLF marker line: the newline apply added in front is CRLF too.
+            if line != MARKER and data[:end].endswith(b"\r"):
+                end -= 1
+            return end, offset + len(line) + 1
         offset += len(line) + 1
     return None
 
 
 def profile_strip_claude_md(data: bytes) -> bytes:
-    """CLAUDE.md without the append block: everything before the newline
+    """CLAUDE.md without the append block: everything before the line ending
     that precedes the marker line. The exact inverse of the append."""
-    offset = _marker_offset(data)
-    if offset is None:
-        return data
-    return data[: offset - 1] if offset > 0 else b""
+    found = _find_marker(data)
+    return data if found is None else data[: found[0]]
 
 
 def profile_append_block(data: bytes) -> bytes | None:
     """The append block's bytes (after the marker line), or None."""
-    offset = _marker_offset(data)
-    if offset is None:
-        return None
-    return data[offset + len(MARKER) + 1 :]
+    found = _find_marker(data)
+    return None if found is None else data[found[1] :]
 
 
 # ── apply / unapply ──────────────────────────────────────────────────────
@@ -581,7 +583,7 @@ def _apply(repo: Path, claude_home: Path, agents_home: Path, profile: str) -> No
 
     # A block left from an earlier apply must never be appended twice.
     base = claude_md.read_bytes() if claude_md.is_file() else None
-    if base is not None and _marker_offset(base) is not None:
+    if base is not None and _find_marker(base) is not None:
         base = profile_strip_claude_md(base)
         _write_bytes(claude_md, base)
 
@@ -663,7 +665,7 @@ def _capture(
     claude_md = Path(claude_home) / "CLAUDE.md"
     if claude_md.is_file():
         data = claude_md.read_bytes()
-        if _marker_offset(data) is not None:
+        if _find_marker(data) is not None:
             _write_bytes(Path(repo) / "dot-claude/CLAUDE.md", profile_strip_claude_md(data))
 
     _writeback(repo, claude_home, agents_home, profile, "write-stamp" if update_stamp else "write")
@@ -729,7 +731,13 @@ def _writeback(
     claude_md = Path(claude_home) / "CLAUDE.md"
     if append.is_file() and snap.is_file() and claude_md.is_file():
         block = profile_append_block(claude_md.read_bytes())
-        if block is not None and block != snap.read_bytes():
+        applied = snap.read_bytes()
+        # A block leaked by an older run can sit in front of the applied one:
+        # ours is the last. (Unless the append file holds the marker itself.)
+        if block is not None and _find_marker(applied) is None:
+            while (again := _find_marker(block)) is not None:
+                block = block[again[1] :]
+        if block is not None and block != applied:
             found = True
             if mode == "check":
                 return True

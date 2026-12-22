@@ -383,7 +383,7 @@ def test_marker_only_matches_whole_line():
     for data in (
         b"text " + MARKER + b"\nrest\n",  # text before it
         b"top\n" + MARKER + b" trailing\nrest\n",  # text after it
-        b"top\n" + MARKER + b"\r\nrest\n",  # CRLF: not an exact line, as with grep -x
+        b"top\n" + MARKER + b"\r\r\nrest\n",  # only one CR belongs to a line ending
         b"top\n<!-- claude-sync:profile-append --\nrest\n",
     ):
         assert profile_strip_claude_md(data) == data
@@ -394,6 +394,62 @@ def test_marker_only_matches_whole_line():
     assert profile_append_block(data) == b"block\n" + MARKER + b"\nmore\n"
     assert profile_strip_claude_md(MARKER + b"\nx") == b""
     assert profile_append_block(b"a\n" + MARKER) == b""
+
+
+@pytest.mark.parametrize(
+    "data, shared, block",
+    [
+        # The whole file saved as CRLF: the separator apply added is CRLF too.
+        (b"top\r\n\r\n%s\r\nblock\r\n", b"top\r\n", b"block\r\n"),
+        (b"top\r\n%s\r\nblock", b"top", b"block"),
+        # Only the marker line is CRLF: the separator stays one LF.
+        (b"top\n\n%s\r\nblock\n", b"top\n", b"block\n"),
+        (b"\r\n%s\r\nblock", b"", b"block"),
+        (b"%s\r\nblock", b"", b"block"),
+        (b"top\r\n%s\r", b"top", b""),
+    ],
+)
+def test_a_crlf_marker_line_is_found(data, shared, block):
+    data = data.replace(b"%s", MARKER)
+    assert profile_strip_claude_md(data) == shared
+    assert profile_append_block(data) == block
+
+
+@pytest.mark.parametrize("shared", [b"# s\nmore\n", b"# s\nmore", b"# s\r\nmore\r\n"])
+def test_a_live_claude_md_saved_as_crlf_keeps_the_block_on_this_machine(env, shared):
+    _write(env.repo / "dot-claude/CLAUDE.md", shared)
+    start_machine(env)
+    _write(env.pa / "CLAUDE.append.md", b"host-a only\n")
+    simulate_sync(env)
+
+    live = env.claude / "CLAUDE.md"
+    crlf = lambda data: data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    _write(live, crlf(live.read_bytes()).replace(b"host-a only", b"host-a edited"))
+    simulate_sync(env)
+
+    assert (env.repo / "dot-claude/CLAUDE.md").read_bytes() == crlf(shared)
+    assert (env.pa / "CLAUDE.append.md").read_bytes() == b"host-a edited\r\n"
+    want = crlf(shared) + b"\n" + MARKER + b"\nhost-a edited\r\n"
+    assert live.read_bytes() == want  # appended once
+    simulate_sync(env)
+    assert live.read_bytes() == want
+
+
+def test_a_block_leaked_by_an_older_run_is_not_written_into_the_append_file(env):
+    # An older run missed the CRLF marker: its block reached the shared text
+    # and apply added a second one below it.
+    start_machine(env)
+    _write(env.pa / "CLAUDE.append.md", b"host-a only\n")
+    simulate_sync(env)
+    shared = b"# shared instructions\r\n"
+    leaked = shared + b"\r\n" + MARKER + b"\r\nhost-a only\r\n"
+    _write(env.claude / "CLAUDE.md", leaked + b"\n" + MARKER + b"\nhost-a only\n")
+
+    simulate_sync(env)
+
+    assert (env.pa / "CLAUDE.append.md").read_bytes() == b"host-a only\n"
+    assert (env.repo / "dot-claude/CLAUDE.md").read_bytes() == shared
+    assert (env.claude / "CLAUDE.md").read_bytes() == shared + b"\n" + MARKER + b"\nhost-a only\n"
 
 
 # ── capture: local edits, removals ───────────────────────────────────────

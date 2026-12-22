@@ -1404,6 +1404,15 @@ def _merge_text(
     return cur.read_bytes()
 
 
+def _is_crlf(data: bytes) -> bool:
+    """Every line ending is CRLF, and there is at least one."""
+    return 0 < data.count(b"\r\n") == data.count(b"\n")
+
+
+def _lf(v: _Version) -> _Version:
+    return _Version(v.kind, v.data.replace(b"\r\n", b"\n"), v.exec)
+
+
 def _merge_one(
     ctx: SyncCtx, rel: str, s: _Version, e: _Version, w: _Version, scratch: Path
 ) -> tuple[bytes, bool] | str:
@@ -1433,10 +1442,17 @@ def _merge_one(
         if rel in (mcpsync.REPO_FILE, mcpsync.DESKTOP_REPO_FILE) and isinstance(merged, dict) and set(merged) == {"mcpServers"}:
             return mcpsync.render_repo(merged["mcpServers"]), exe
         return overlay.dump_json(merged), exe
+    # git stores machines/ with LF (.gitattributes), so a CRLF live copy
+    # differs from the commits on every line: merge as LF, then give the
+    # result the live file's endings. Other synced paths are byte exact.
+    crlf = False
+    if rel.startswith("machines/"):
+        crlf = _is_crlf(w.data)
+        s, e, w = _lf(s), _lf(e), _lf(w)
     out = _merge_text(ctx, s.data, e.data, w.data, scratch, union=rel == "memory/MEMORY.md")
     if out is None:
         return "the same lines changed here and in the repo"
-    return out, exe
+    return (out.replace(b"\n", b"\r\n") if crlf else out), exe
 
 
 def _export_paths(ctx: SyncCtx, sha: str, rels: list[str], dest: Path, scratch: Path) -> None:
