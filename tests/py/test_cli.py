@@ -76,6 +76,7 @@ Usage: claude-sync.sh [push|pull [--dry-run]|remote [--plugins] [--tools]|sync [
              y/N prompt; --yes skips it, no terminal and no --yes is refused. Stops at the first failure.
              Plain doctor never installs anything. PLUGINS=full in machines/<hostname>.conf runs it with --yes
              after each sync, pull and remote (so also after doctor remediate's sync); a failure there only warns.
+  After applying, sync, pull and remote also re-add a marketplace already on this machine whose pinned ref moved.
 """
 
 

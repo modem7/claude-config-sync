@@ -61,7 +61,7 @@ claude plugin install example-plugin@example-marketplace
 ```
 
 - It never runs them. Read each one before you paste it: a plugin runs code on this machine.
-- It prints nothing when everything matches, and never changes the exit code (`doctor remediate` does not install either, though its retry sync does when `PLUGINS=full`).
+- It prints nothing when everything matches, and never changes the exit code (`doctor remediate` does not install either, though its retry sync does when `PLUGINS=full`, and re-adds a moved marketplace pin in any case). It also names each marketplace that is not at the `ref` `settings.json` pins.
 - The live file already has this machine's override applied, so a plugin an override turns off is not listed. To keep a plugin off one machine, set it to `false` in `~/.claude/settings.json` there and run `claude-sync.sh override add '.enabledPlugins["example-plugin@example-marketplace"]'`.
 - `claude-plugins-official` is added by Claude Code itself on the first interactive session; doctor gives `claude plugin marketplace add anthropics/claude-plugins-official` when it is missing.
 - A marketplace whose source the CLI would misread (a `git` URL without `.git` on a host other than GitHub or GitLab, an inline `settings` source) gets a note instead of a command. Claude Code clones declared marketplaces itself after a session starts.
@@ -86,6 +86,15 @@ To have the tool run them for you, opt in with `install-plugins`, or install the
 ### Install them automatically (`PLUGINS=full`)
 
 Put `PLUGINS=full` in `machines/<hostname>.conf`, or from any machine run `claude-sync.sh machine NAME plugins full` (`off` turns it back off; `machine NAME show` prints it). Then `sync`, `pull` and the cloud `remote` run `install-plugins --yes` after applying, so every plugin and marketplace that `settings.json` enables is installed; nothing else is. It prints nothing when nothing is missing, and a failure (no `claude` on `PATH`, network) only prints one warning line and leaves the exit code alone: run `claude-sync.sh doctor install-plugins` to see why. A value other than `full` or `off` counts as off and prints one warning line on each sync and pull (never a failure, so a bad value that arrives by merge cannot stop the pull that fetches its fix); `doctor` and `machine NAME show` show it, and `machine NAME plugins full` (or `off`) rewrites it. The install runs after the sync lock is released, and also after a sync whose push or PR step failed (the config is applied by then; the run still fails). When `settings.json` enables a plugin this machine cannot install (its marketplace is not declared), it prints one note line pointing at `doctor`. This runs third-party code named by a synced file, so use it only where you trust the config repo. `doctor remediate`'s retry sync installs too when it is on. Start a new Claude Code session to load new plugins.
+
+### Moved marketplace pins
+
+Claude Code stops loading a marketplace whose `ref` in `settings.json` differs from the one it added. After `sync`, `pull` and `remote` apply, a marketplace already on the machine from the same repo or URL is re-added at the new `ref` and its installed, enabled plugins updated, with or without `PLUGINS=full`. A new or different source is never added.
+
+- A failure prints one warning with the commands left to run. The commands share 30 seconds, then are killed.
+- An unfinished re-add is recorded in `~/.claude/plugins/.claude-sync-repin.json` and tried again on the next run.
+- `claude` comes from `PATH`, else from `CLAUDE_CODE_EXECPATH` (the desktop app's).
+- Start a new Claude Code session to load the plugin.
 
 ## Clone a profile as an independent copy
 
@@ -153,7 +162,7 @@ All four run the real sync or apply code against a private temporary copy of the
 - A dry run lists repo paths it would `capture` (or `drop`) and live paths it would `add`, `change` or `delete`, with MCP servers by name. A file the secret scan would hold back is reported and the exit code is 1, as are local failures the real run would hit, such as a conflict (fetch, `gh` and push failures cannot show).
 - `diff` shows what applying the clone as it is would change, without bringing in `origin` or capturing. `settings.json`, memory and MCP show names only; `--show-content` prints their values. Redaction only catches known secret shapes, so read the output before you share it.
 - Off the default branch `sync --dry-run` prints "sync SKIPPED" like `sync`; `pull --dry-run` previews applying the checkout as it is (a real pull would fetch and rebase first if the branch has an upstream).
-- Not previewed: plugin installs (`PLUGINS=full`), the push, the PR and its flagged-file list. A deletion of `sync/<hostname>` on origin (a change set back) is predicted, not done.
+- Not previewed: plugin installs (`PLUGINS=full`), moved marketplace pin re-adds, the push, the PR and its flagged-file list. A deletion of `sync/<hostname>` on origin (a change set back) is predicted, not done.
 - Run them when no sync is running. They take no lock, so one running beside a sync can show a wrong plan; run it again.
 - A message may name a place inside your config, such as a memory backup folder, that only a real run creates.
 - "could not remove the preview copy at …": delete the folder it names, which holds copies of your config.

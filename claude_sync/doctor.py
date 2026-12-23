@@ -25,6 +25,7 @@ import os
 import shlex
 import shutil
 import sys
+import time
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -482,10 +483,16 @@ def plugin_report(ctx: SyncCtx) -> list[str]:
     plan = _plugin_plan(ctx)
     if isinstance(plan, str):
         return [f"Plugin check skipped: {plan}."]
+    moved = [
+        f"Plugins: marketplace {_printable(name)} is not at the ref settings.json pins, or its last"
+        " re-add did not finish; 'claude-sync.sh sync' re-adds it."
+        for name, _, _ in _moved_pins(ctx)
+    ]
     if plan is None or not (plan.add or plan.missing or plan.notes):
-        return []
+        return moved
     add, missing, notes = plan.add, plan.missing, plan.notes
     lines = [
+        *moved,
         "Plugins: settings.json enables plugins or declares marketplaces this machine does not have."
         " doctor never installs anything; review and run these yourself"
         " (or run 'claude-sync.sh doctor install-plugins', which asks first):"
@@ -710,6 +717,136 @@ def auto_install_plugins(ctx: SyncCtx) -> None:
             " The config is already applied. Run 'claude-sync.sh doctor install-plugins' to see why and retry.",
             file=sys.stderr,
         )
+
+
+# ── Moved marketplace pins ───────────────────────────────────────────────
+
+# Seconds for all the claude commands of one run: it ends a session hook,
+# which is itself killed after 50.
+_REPIN_BUDGET = 30.0
+
+
+def _repin_marker(ctx: SyncCtx):
+    """Marketplaces whose re-add started and did not finish. After the add the
+    refs match, so only this says a plugin update is still owed."""
+    return ctx.claude_home / "plugins" / ".claude-sync-repin.json"
+
+
+def _unfinished_repins(ctx: SyncCtx) -> set[str]:
+    try:
+        data = json.loads(_repin_marker(ctx).read_bytes())
+    except (OSError, ValueError):
+        return set()
+    return {n for n in data if isinstance(n, str)} if isinstance(data, list) else set()
+
+
+def _set_unfinished(ctx: SyncCtx, names: set[str]) -> None:
+    try:
+        if names:
+            _repin_marker(ctx).write_text(json.dumps(sorted(names)), encoding="utf-8")
+        else:
+            _repin_marker(ctx).unlink(missing_ok=True)
+    except OSError:
+        pass  # only the retry is lost
+
+
+def _moved_pins(ctx: SyncCtx) -> list[tuple[str, str, list[str]]]:
+    """(marketplace, add argument, installed and enabled plugin ids) for each
+    declared github or git marketplace this machine already has from the same
+    repo or URL at another `ref`, or whose last re-add did not finish. A new
+    or different source is never listed."""
+    plugins_dir = ctx.claude_home / "plugins"
+    try:
+        settings = json.loads((ctx.claude_home / "settings.json").read_bytes())
+        known = _load_json(plugins_dir / "known_marketplaces.json")
+        installed = _installed_ids(plugins_dir / "installed_plugins.json")
+    except (OSError, ValueError, _Shape):
+        return []  # plain doctor reports unreadable files
+    if not isinstance(settings, dict) or not isinstance(known, dict):
+        return []
+    enabled = settings.get("enabledPlugins")
+    enabled = enabled if isinstance(enabled, dict) else {}
+    unfinished = _unfinished_repins(ctx)
+    moved = []
+    for name, entry in sorted(_declared_marketplaces(settings).items()):
+        want = entry.get("source") if isinstance(entry, dict) else None
+        have = known.get(name)
+        have = have.get("source") if isinstance(have, dict) else None
+        if not isinstance(want, dict) or not isinstance(have, dict):
+            continue
+        kind = want.get("source")
+        key = {"github": "repo", "git": "url"}.get(kind) if isinstance(kind, str) else None
+        if key is None or have.get("source") != kind or have.get(key) != want.get(key):
+            continue
+        source = _marketplace_source(entry)
+        same = (want.get("ref") or None) == (have.get("ref") or None)
+        if source is None or (same and name not in unfinished):
+            continue
+        ids = sorted(p for p in installed if p.rpartition("@")[2] == name and enabled.get(p) is True)
+        moved.append((name, source, ids))
+    return moved
+
+
+def repin_marketplaces(ctx: SyncCtx) -> None:
+    """After a sync, pull or remote has applied: re-add each marketplace whose
+    pinned `ref` moved and update its plugins, which Claude Code otherwise
+    leaves unloaded. Never fails the run; a problem is one warning with the
+    commands to run, and the next run tries again."""
+    moved = _moved_pins(ctx)
+    if not moved:
+        return
+    claude = shutil.which("claude")
+    if claude is None:  # the desktop app ships a CLI that is not on PATH
+        bundled = os.environ.get("CLAUDE_CODE_EXECPATH", "")
+        claude = bundled if os.path.isfile(bundled) else None
+    via_cmd = os.name == "nt" and str(claude).lower().endswith((".cmd", ".bat"))
+    deadline = time.monotonic() + _REPIN_BUDGET
+    for name, source, ids in moved:
+        steps = [["plugin", "marketplace", "add", source], *(["plugin", "update", i] for i in ids)]
+        unsafe = next((why for step in steps if (why := _unsafe_arg(step[-1], via_cmd))), None)
+        if unsafe:
+            print(
+                f"claude-sync: warning: marketplace {_printable(name)} has a new pin that was not applied:"
+                f" {unsafe}. Re-add it with /plugin marketplace add.",
+                file=sys.stderr,
+            )
+            continue
+        why = "no claude CLI was found"
+        done = 0
+        if claude is not None:
+            _set_unfinished(ctx, _unfinished_repins(ctx) | {name})
+            for step in steps:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    why = "the time limit was reached"
+                    break
+                try:
+                    result = run([claude, *step], timeout=remaining)
+                except (Fail, OSError) as err:
+                    why = _one_line(err).rstrip(".")
+                    break
+                if result.returncode != 0:
+                    lines = (result.stderr or result.stdout).strip().splitlines()
+                    said = _printable(redact(lines[-1])) if lines else f"exit {result.returncode}"
+                    why = f"a claude command failed ({said.rstrip('.')})"
+                    break
+                done += 1
+        if done == len(steps):
+            _set_unfinished(ctx, _unfinished_repins(ctx) - {name})
+            print(f"Plugins: moved marketplace {_printable(name)} to its new pin. New sessions load it.")
+            continue
+        left = "; ".join(f"claude {' '.join([*s[:-1], _paste_arg(s[-1])])}" for s in steps[done:])
+        print(
+            f"claude-sync: warning: marketplace {_printable(name)} has a new pin and {why}."
+            f" The config is already applied. Run: {redact(left)}",
+            file=sys.stderr,
+        )
+
+
+def after_apply(ctx: SyncCtx) -> None:
+    """What sync, pull and remote do to plugins once the config is applied."""
+    repin_marketplaces(ctx)
+    auto_install_plugins(ctx)
 
 
 def _check_settings(ctx: SyncCtx, report: _Report, remediate: bool) -> None:

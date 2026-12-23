@@ -94,6 +94,7 @@ Usage: claude-sync.sh [push|pull [--dry-run]|remote [--plugins] [--tools]|sync [
              y/N prompt; --yes skips it, no terminal and no --yes is refused. Stops at the first failure.
              Plain doctor never installs anything. PLUGINS=full in machines/<hostname>.conf runs it with --yes
              after each sync, pull and remote (so also after doctor remediate's sync); a failure there only warns.
+  After applying, sync, pull and remote also re-add a marketplace already on this machine whose pinned ref moved.
 """
 
 # Commands that capture, commit or push: only on the default branch.
@@ -258,7 +259,7 @@ def _main(argv: list[str], env: Mapping[str, str]) -> int:
     ctx = make_ctx(repo, env)
     # The plugin installs run after the `with` has released the sync lock,
     # so it is not held while `claude plugin install` fetches. Each is armed
-    # only once the apply is done ("auto": PLUGINS=full, never fails the run).
+    # only once the apply is done ("auto": moved marketplace pins and PLUGINS=full; never fails the run).
     plugins = {"auto": False, "explicit": False}
 
     def arm_auto() -> None:
@@ -324,12 +325,13 @@ def _main(argv: list[str], env: Mapping[str, str]) -> int:
         # A failed push or PR still leaves the config applied: install, then
         # fail with the original error and exit code.
         if plugins["auto"]:
-            doctor.auto_install_plugins(ctx)
+            doctor.after_apply(ctx)
         raise
     if plugins["explicit"]:
+        doctor.repin_marketplaces(ctx)
         return doctor.install_plugins(ctx, ["--yes"])
     if plugins["auto"]:
-        doctor.auto_install_plugins(ctx)
+        doctor.after_apply(ctx)
     return 0
 
 

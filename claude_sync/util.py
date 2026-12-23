@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -130,6 +131,24 @@ def _stop_child(proc: subprocess.Popen) -> None:
             pipe.close()
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """A run over its time limit: kill `proc` and its descendants at once, as
+    a grandchild (claude's git clone) holds the pipes open. The pipes are not
+    closed here: on Windows that blocks while anything still holds them."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    proc.kill()
+    try:
+        proc.communicate(timeout=KILL_GRACE)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def is_remote(env: Mapping[str, str]) -> bool:
     """True in a throwaway cloud session (Claude Code on the web), not on a
     machine you own. CLAUDE_SYNC_REMOTE=1 or 0 overrides; otherwise Claude
@@ -149,6 +168,7 @@ def run(
     check: bool = False,
     env: dict | None = None,
     new_process_group: bool = False,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a program and capture its output as UTF-8 text.
 
@@ -165,6 +185,8 @@ def run(
       a Ctrl-C or a signal sent to this run's group (a terminal, `timeout`)
       does not reach it (Windows: CREATE_NEW_PROCESS_GROUP, which also turns
       Ctrl-C off in the child).
+    - After `timeout` seconds the child and everything it started are killed and
+      the returncode is 124.
     """
     if isinstance(args, (str, bytes)):
         raise TypeError("run() takes a list of arguments, not a string")
@@ -188,6 +210,8 @@ def run(
             group["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         else:
             group["process_group"] = 0
+    if timeout is not None and os.name != "nt":
+        group["process_group"] = 0  # so _kill_tree can reach its children
     try:
         proc = subprocess.Popen(
             argv,
@@ -207,9 +231,13 @@ def run(
         result = subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: command not found\n")
     else:
         try:
-            stdout, stderr = proc.communicate()
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            return subprocess.CompletedProcess(argv, 124, "", f"{argv[0]}: timed out after {timeout:g}s\n")
         except BaseException:
-            _stop_child(proc)
+            # A timed child has its own group, so only the tree kill reaches its children.
+            (_stop_child if timeout is None else _kill_tree)(proc)
             raise
         result = subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
     if check and result.returncode != 0:

@@ -111,7 +111,7 @@ def watched(world, m, monkeypatch, tmp_path):
         env_before = dict(os.environ)
         for mod, name in (
             (pr, "_gh"), (pr, "gh_sync_pr_state"), (pr, "do_push"), (pr, "ensure_pr"),
-            (doctor, "auto_install_plugins"), (doctor, "install_plugins"),
+            (doctor, "auto_install_plugins"), (doctor, "repin_marketplaces"), (doctor, "install_plugins"),
             (tools, "install_gh_tools"), (tools, "install_npm_tools"),
             (gitflow, "begin_sync"), (gitflow, "acquire_lock"), (gitflow, "integrate_current_branch"),
         ):

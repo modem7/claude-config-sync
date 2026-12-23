@@ -422,7 +422,7 @@ Everything goes through one entry point. On Linux and macOS it is `claude-sync.s
 | `remote [--plugins] [--tools]` | For a throwaway cloud session (see [Remote sessions](#claude-code-on-the-web-remote-sessions)): applies the checkout as it is, as machine `cloud` on the basic tier. Never fetches or pushes. `--plugins` and `--tools` opt in to installing plugins, `gh` and `ccusage`; `PLUGINS=full` on the cloud machine installs the plugins too (see [Sync tiers](#sync-tiers)). |
 | `bootstrap` | The one-time first sync that `install` runs for you. |
 | `doctor` | Check for a stuck sync, list plugins to install, report MCP servers, and secret-scan the new or changed live files capture would take. Report only; it changes nothing. |
-| `doctor remediate` | Check, and fix what is safe to fix. Never installs plugins itself (its retry sync does when `PLUGINS=full`). |
+| `doctor remediate` | Check, and fix what is safe to fix. Never installs plugins itself (its retry sync does when `PLUGINS=full`, and it re-adds moved marketplace pins). |
 | `doctor install-plugins [--yes]` | Run the plugin commands `doctor` lists, marketplaces first, after a y/N prompt (`--yes` skips it). Stops at the first failure. |
 | `override list` / `add PATH` / `remove PATH` | Manage settings that stay on this machine only. |
 | `profile list` / `show NAME` / `use NAME` / `copy NAME` | Manage per-machine profiles. |
@@ -577,6 +577,7 @@ Three other optional lines in the same file:
 - **`MCP_SYNC=off`** turns the MCP server sync off for a machine (it is on by default, full tier only). See [MCP servers (opt-in sync)](#mcp-servers-opt-in-sync).
 - **`DESKTOP_PROFILES=dir;dir`** names extra Claude Desktop profiles (a data dir or its `claude_desktop_config.json`) for the MCP sync, on top of the default dirs and the running `--user-data-dir` profiles. Edit it by hand. See [Claude Desktop profiles](#claude-desktop-profiles).
 - **`PLUGINS=full`** (or `claude-sync.sh machine NAME plugins full`): `sync`, `pull` and `remote` run the same install as `remote --plugins` (`doctor install-plugins`) with `--yes` after every apply, quietly when nothing is missing, so every plugin `settings.json` enables is installed without a command. It installs nothing else, a failure only prints a warning (the config is already applied), and the default is `off`. Because the list comes from a synced file, turn it on only for machines whose config repo you trust.
+- **Moved marketplace pins:** after every apply, `sync`, `pull` and `remote` re-add a marketplace this machine already has when only its `ref` changed (same repo or URL), and update its installed, enabled plugins; Claude Code otherwise leaves them unloaded. It needs no `PLUGINS=full`, never adds a new or different source, uses `claude` from `PATH` or else the desktop app's (`CLAUDE_CODE_EXECPATH`), and only warns, with the commands, if it cannot. The commands get 30 seconds in all, and an unfinished re-add is tried again on the next run.
 
 ## Per-machine tweaks
 
