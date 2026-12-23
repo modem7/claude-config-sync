@@ -199,7 +199,9 @@
     "crowdsec@crowdsecurity": false,
     "i-have-adhd@i-have-adhd": false,
     "claude-code-wakatime@wakatime": true,
-    "diagram-design@diagram-design": false
+    "diagram-design@diagram-design": false,
+    "savvy-progress@claude-kit": true,
+    "reflect-mod@claude-reflect-marketplace": true
   },
   "extraKnownMarketplaces": {
     "superpowers-marketplace": {
@@ -243,9 +245,27 @@
         "source": "github",
         "repo": "cathrynlavery/diagram-design"
       }
+    },
+    "claude-kit": {
+      "source": {
+        "source": "github",
+        "repo": "JohnnyVizz/claude-kit"
+      }
+    },
+    "claude-reflect-marketplace": {
+      "source": {
+        "source": "github",
+        "repo": "modem7/claude-reflect"
+      }
     }
   },
-  "pluginConfigs": {},
+  "pluginConfigs": {
+    "savvy-progress@claude-kit": {
+      "options": {
+        "autoOpen": "any"
+      }
+    }
+  },
   "theme": "dark",
   "switchModelsOnFlag": true,
   "remoteControlAtStartup": true,
