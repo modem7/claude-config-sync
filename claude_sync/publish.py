@@ -46,7 +46,7 @@ PATHS = (
 )
 # Private even under a whitelisted folder: any path holding one of these (the
 # project-lead skill, its hook, that hook's test and their docs).
-PRIVATE_MARKERS = ("project-lead", "project-state", "project_state")
+PRIVATE_MARKERS = ("project-lead", "project-state", "project_state", "pentest-lead", "pentest-log")
 _SLUG_RE = re.compile(r"github\.com[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 
 

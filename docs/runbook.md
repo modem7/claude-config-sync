@@ -503,7 +503,7 @@ It aborts if `machines/`, `memory/`, `private/` or `weekly-review/` ended up in 
 
 Published files keep the mode they have at HEAD, also when it is run on Windows (`_keep_modes` in `claude_sync/publish.py`).
 
-Any path naming `project-lead` or `project-state` is private and left out, along with the `settings.json` hook and the CI test entries that run it (`PRIVATE_MARKERS`).
+Any path naming `project-lead`, `project-state`, `pentest-lead` or `pentest-log` is private and left out, along with the `settings.json` hook and the CI test entries that run it (`PRIVATE_MARKERS`).
 
 The whitelist (`PATHS` in `claude_sync/publish.py`) includes the `claude_sync/` package, `pytest.ini` and the `.cmd` shims, so the mirror can run and test the Python. It leaves out `dot-claude/rules/`, `dot-claude/commands/` and `dot-claude/keybindings.json`: they sync between machines but may be personal, so the template never ships them (`test_synced_rules_commands_and_keybindings_are_not_published`). Keep the trigger paths in `.github/workflows/publish-public.yml` in step with it; `test_workflow_triggers_match_whitelist` checks.
 

@@ -475,6 +475,26 @@ def test_private_skill_is_never_published(world):
     assert "tests/py/test_a.py" in ci and "tests/py/test_b.py" in ci
 
 
+def test_private_pentest_skill_is_never_published(world):
+    """The pentest-lead skill and its audit log stay private."""
+    source, public, _, env = world
+    private = (
+        "dot-agents/skills/pentest-lead/SKILL.md",
+        "dot-agents/skills/pentest-lead/templates/pentest-log.md",
+        "pentest-log.md",
+        "docs/superpowers/specs/2026-12-23-pentest-lead-design.md",
+    )
+    for rel in private:
+        _write(source, rel, b"private\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-q", "-m", "private pentest skill")
+
+    assert publish.publish(source, env) == 0
+
+    tree = _pushed(public)
+    assert not set(private) & set(tree)
+
+
 def test_a_private_reference_the_rewrite_misses_stops_the_publish(world, capsys):
     source, _, _, env = world
     _write(source, ".github/workflows/ci-pytest.yml", b"run: shellcheck dot-claude/hooks/project-state.sh\n")
