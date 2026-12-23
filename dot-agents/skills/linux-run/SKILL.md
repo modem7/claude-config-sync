@@ -44,6 +44,8 @@ python3 $S end "$ID"                                             # always
 
 The args after `--` go to the worker's own rootless Docker through its `docker` verb, with the sent project as the working directory. Only `build`, `run`, `images`, `ps` and `logs` are accepted, and options that give a container the worker itself (`--privileged`, `-v`/`--mount`, `--network host`, `--device`, `--cap-add`, `--security-opt`, `-H`) are refused, here and on the worker; a `build` may only use relative paths inside the sent project. `end` removes the session's containers and images. A `docker run -d` container stays only as long as its session. Needs a worker that has the `docker` verb (`status` `version=5` or later); an older one answers "unknown verb".
 
+To test a commit, commit it, then `put --src .` with a clean `git status` (`put` also sends untracked files). Do not make a scratch copy of the source first, unless the repo's own skill says to. If you must remove a temporary folder, delete it by its literal path, in a command of its own.
+
 On Windows use `py -3` in place of `python3`.
 
 | Option | Default | Effect |

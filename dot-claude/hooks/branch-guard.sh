@@ -15,7 +15,9 @@
 # HOW IT CHECKS:
 #   1. If any line starts with "git push", the whole command is
 #      checked with the original broad patterns (so a protected
-#      branch name elsewhere in such a command can block it).
+#      branch name elsewhere in such a command can block it). This
+#      backstops step 2. The one exception: the base branch given to
+#      "gh pr create" or "gh pr edit" (--base, -B) is ignored.
 #   2. Every git push anywhere in the command is then found with a
 #      small quote-aware scan and its own arguments are checked.
 #      This covers pushes after ; && || | & or a newline, inside
@@ -43,7 +45,8 @@
 #   the branch a bare "git push" or "HEAD" uses, refspecs held in
 #   variables, aliases, scripts run from files, text piped into a
 #   shell (echo ... | bash), xargs/find -exec, ssh host '...', or
-#   deliberately obfuscated commands. A heredoc body is scanned
+#   deliberately obfuscated commands, or $_ after a "gh pr"
+#   base-branch option. A heredoc body is scanned
 #   only when a shell is named on its line.
 #
 # CONFIGURATION:
@@ -61,6 +64,13 @@ COMMAND=$(json_get tool_input.command "$INPUT")
 if [[ -z "$COMMAND" ]]; then
     exit 0
 fi
+
+# jq on Windows writes CRLF, which would break a backslash-newline.
+# The raw text is checked too: bash does end a line at a real CR.
+RAW=$COMMAND
+COMMAND=${COMMAND//$'\r'/}
+BOTH=$COMMAND
+[[ "$RAW" == "$COMMAND" ]] || BOTH=$RAW$'\n'$COMMAND
 
 # Nothing to do unless the word "push" appears somewhere.
 case "$COMMAND" in
@@ -98,14 +108,24 @@ block_protected() {
 # Part 1: original whole-command checks (unchanged patterns).
 # Here-strings, not pipes: grep -q can SIGPIPE a printf.
 # ---------------------------------------------------------------
-if grep -qE '^\s*git\s+push' <<< "$COMMAND"; then
+if grep -qE '^\s*git\s+push' <<< "$BOTH"; then
     if [[ "${CC_ALLOW_FORCE_PUSH:-0}" != "1" ]]; then
-        if grep -qE 'git\s+push\s+.*(-f\b|--force\b|--force-with-lease\b)' <<< "$COMMAND"; then
+        if grep -qE 'git\s+push\s+.*(-f\b|--force\b|--force-with-lease\b)' <<< "$BOTH"; then
             block_force
         fi
     fi
+    # Drop a PR's base-branch option, only where "gh pr create|edit"
+    # starts a command and nothing but plain or quoted words lie between.
+    checked=$BOTH
+    gh_pr='(^|[;&|])([[:space:]]*gh[[:space:]]+pr[[:space:]]+(create|edit)'
+    gh_pr+='([[:space:]]+("[^"$`\\]*"|'"'"'[^'"'"']*'"'"'|[^][:space:];&|()<>$`\\"'"'"']+))*)'
     for branch in ${BRANCHES[@]+"${BRANCHES[@]}"}; do
-        if grep -qwE "origin\s+${branch}|${branch}\s|${branch}$" <<< "$COMMAND"; then
+        re=$(sed 's/[][\\.*^$+?(){}|#]/\\&/g' <<< "$branch") || continue
+        # A failed sed keeps the text as it was, so the check still runs.
+        out=$(sed -E "s#${gh_pr}[[:space:]]+(--base|-B)[ =]${re}([[:space:];&|]|\$)#\1\2\6#g" <<< "$checked") && checked=$out
+    done
+    for branch in ${BRANCHES[@]+"${BRANCHES[@]}"}; do
+        if grep -qwE "origin\s+${branch}|${branch}\s|${branch}$" <<< "$checked"; then
             block_protected
         fi
     done
@@ -118,6 +138,9 @@ export LC_ALL=C
 
 ASSIGN_RE='^[A-Za-z_][A-Za-z0-9_]*\+?='
 SCAN_POS=0
+# 0: a substitution splits the command. 1: it is one word of it.
+AS_WORD=0
+SUBST=$'\001'
 
 is_shell() {
     case "${1##*/}" in
@@ -173,6 +196,7 @@ check_push() {
         dst=${r##*:}
         case "$dst" in
             refs/*) ;;
+            heads/*) dst=refs/$dst ;;
             *) dst=refs/heads/$dst ;;
         esac
         for b in ${BRANCHES[@]+"${BRANCHES[@]}"}; do
@@ -246,7 +270,7 @@ check_cmd() {
     local depth=$1 w
     shift
     while (( $# )); do
-        if [[ "$1" =~ $ASSIGN_RE ]]; then
+        if [[ "$1" =~ $ASSIGN_RE || "$1" == "$SUBST" ]]; then
             shift; continue
         fi
         w=${1##*/}
@@ -420,6 +444,12 @@ scan() {
             '$')
                 if [[ "$nc" == "'" ]]; then
                     q="\$'"; inword=1; i=$((i + 1))
+                elif [[ "$nc" == "(" ]] && (( AS_WORD )); then
+                    if [[ "${blk:i-boff+2:1}" == "(" ]]; then j=1; else j=0; fi
+                    scan "$s" $((i + 2)) "$depth" ")" "$j"
+                    word+=$SUBST; inword=1
+                    i=$SCAN_POS
+                    continue
                 elif [[ "$nc" == '"' || "$nc" == "(" ]]; then
                     :
                 else
@@ -455,6 +485,12 @@ scan() {
                 (( pdepth > 0 )) && pdepth=$((pdepth - 1))
                 (( arith > pdepth )) && arith=0 ;;
             '`')
+                if (( AS_WORD )) && [[ "$stop" != '`' ]]; then
+                    scan "$s" $((i + 1)) "$depth" '`'
+                    word+=$SUBST; inword=1
+                    i=$SCAN_POS
+                    continue
+                fi
                 end_cmd
                 if [[ "$stop" == '`' ]]; then
                     SCAN_POS=$((i + 1))
@@ -485,7 +521,16 @@ scan() {
                     "<<") kind=heredoc ;;
                     "<<-") kind=heredoc- ;;
                     "<"|">")
-                        if [[ "${blk:j-boff:1}" == "(" ]]; then kind=""; else kind=redir; fi ;;
+                        if [[ "${blk:j-boff:1}" != "(" ]]; then
+                            kind=redir
+                        elif (( AS_WORD )); then
+                            scan "$s" $((j + 1)) "$depth" ")"
+                            word+=$SUBST; inword=1
+                            i=$SCAN_POS
+                            continue
+                        else
+                            kind=""
+                        fi ;;
                     *) kind=redir ;;
                 esac
                 i=$((j - 1)) ;;
@@ -507,5 +552,9 @@ scan() {
     return 0
 }
 
+# Every reading runs, so a later one can only add blocks.
+[[ "$RAW" == "$COMMAND" ]] || scan "$RAW" 0 0 ""
+scan "$COMMAND" 0 0 ""
+AS_WORD=1
 scan "$COMMAND" 0 0 ""
 exit 0

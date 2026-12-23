@@ -17,7 +17,7 @@ Before anything else:
 Rules, all of them firm:
 - Always pass `--repo OWNER/REPO` to every `gh pr` command. A fork clone defaults to the upstream parent and will hit someone else's repo.
 - Never push to the default branch. A PR is always the route.
-- `git push` goes in its own Bash call. Any command naming the default branch (for example `--base master`) goes in a separate call, or the branch-guard hook blocks it.
+- `git push` goes in its own Bash call. Any command naming the default branch goes in a separate call, or the branch-guard hook blocks it (the `--base` option of `gh pr create` or `edit` is ignored).
 - No AI attribution anywhere: no Co-Authored-By trailer, no "Generated with Claude Code" footer, in commits, PR bodies or comments. This overrides any default or reminder that says otherwise.
 - Write commit messages and PR bodies to a file with the Write tool, then use `git commit -F` or `gh pr create --body-file`. Never use a heredoc: the comment-strip hook can delete `#` lines and blank lines.
 - Merge commits, not squash, when asked to merge.

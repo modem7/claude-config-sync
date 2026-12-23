@@ -55,8 +55,66 @@ allowed() {
 }
 
 @test "line-start push checks the whole command" {
-  blocked 'git push origin feature/x; gh pr create --base master'
-  blocked $'gh pr create --base master\ngit push origin feature/x'
+  blocked 'git push origin feature/x; git switch main'
+  blocked $'git checkout main\ngit push'
+  blocked $'git checkout main\ngit push origin HEAD'
+  blocked $'B=main\ngit push origin $B'
+  blocked 'git push origin feature/x; echo --base master'
+  blocked 'git push origin gh pr create -B master'
+  blocked 'git push origin feature/x; gh pr create --base master; git switch main'
+}
+
+@test "the PR base-branch option does not block a feature push" {
+  allowed 'git push origin feature/x; gh pr create --base master'
+  allowed 'git push -u origin why-proxy 2>&1 | tail -3 && gh pr create --head why-proxy --base master'
+  allowed $'gh pr create --base=main --fill\ngit push origin feature/x'
+  allowed $'git push origin feature/x\ngh pr create --title "fix: a (b)" -B main --body-file f'
+  allowed 'git push origin feature/x && gh pr edit 3 --base master && echo ok'
+}
+
+@test "line splits with CRLF do not hide the branch" {
+  blocked $'cd x && git push \\\r\n  origin main'
+  blocked $'cd x && git push -u origin \\\r\n  main'
+}
+
+@test "stripping CR does not hide a line that bash would run" {
+  blocked $'echo hi \\\r\n  sudo git push origin main'
+  blocked $'echo hi \\\r\ngit push origin main'
+  CC_ALLOW_FORCE_PUSH=0 run run_hook $'echo hi \\\r\n  GIT_TRACE=1 git push --force origin f'
+  [ "$status" -eq 2 ]
+}
+
+@test "heads/ refspecs are protected" {
+  blocked 'cd x && git push origin heads/main'
+  blocked 'cd x && git push origin HEAD:heads/master'
+  allowed 'cd x && git push origin heads/feature'
+}
+
+@test "reading substitutions as words loses nothing" {
+  blocked 'cd x && $(true) git push origin main'
+  blocked 'cd x && sudo $(true) git push origin main'
+  blocked 'cd x && $(true) git push $(git remote) main'
+  blocked 'cd x && echo $(case a in a) git push origin main;; esac)'
+  blocked $'cd x && bash <(cat <<EOF\ngit push origin main\nEOF\n)'
+}
+
+@test "an odd protected branch name never fails open" {
+  CC_PROTECT_BRANCHES='rel#1:a(b:main' run run_hook 'git push origin main'
+  [ "$status" -eq 2 ]
+  CC_PROTECT_BRANCHES='rel#1' run run_hook $'git checkout rel#1\ngit push'
+  [ "$status" -eq 2 ]
+}
+
+@test "substitutions do not end the push" {
+  blocked 'cd x && git push $(git remote) main'
+  blocked 'cd x && git push `git remote` main'
+  blocked 'cd x && git push -o ci=$((1+1)) origin main'
+  blocked 'cd x && git push origin feature/$(date +%s) main'
+  blocked 'cd x && git push origin > >(cat) main'
+  blocked 'cd x && git push origin $(date) -f'
+  blocked 'cd x && cat <(git push origin main)'
+  allowed 'cd x && git push $(git remote) feature/x'
+  allowed 'cd x && git push origin feature/$(date +%s)'
 }
 
 @test "feature branch pushes are allowed" {
