@@ -66,7 +66,6 @@ jobs:
           tests/py/test_get_scripts.py tests/py/test_lock.py
           tests/py/test_cloud_setup_script.py tests/py/test_commands.py
           tests/py/test_linux_run.py tests/py/test_hooks_no_jq.py
-          tests/py/test_project_state_hook.py
 
   # Public repo (free minutes), or any repo when started by hand: everything.
   full:

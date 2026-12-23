@@ -6,6 +6,7 @@ nothing is ever pushed anywhere else.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
@@ -436,3 +437,49 @@ def test_synced_mcp_servers_are_never_published(world):
     assert tree, "the export did run"
     assert not [p for p in tree if p == "mcp" or p.startswith("mcp/")]
     assert not [p for p in publish.PATHS if p == "mcp" or p.startswith("mcp/")]
+
+
+def test_private_skill_is_never_published(world):
+    """The project-lead skill, its hook, test and docs stay private, and nothing
+    published still runs them."""
+    source, public, _, env = world
+    private = (
+        "dot-agents/skills/project-lead/SKILL.md",
+        "dot-claude/hooks/project-state.sh",
+        "tests/py/test_project_state_hook.py",
+        "docs/project-lead/system-map.png",
+        "docs/superpowers/specs/2026-01-01-project-lead-design.md",
+    )
+    for rel in private:
+        _write(source, rel, b"private\n")
+    keep = {"type": "command", "command": "keep.sh"}
+    drop = {"type": "command", "command": '"$HOME/.claude/hooks/project-state.sh"'}
+    settings = {"hooks": {"SessionStart": [{"hooks": [keep, drop]}]}}
+    _write(source, "dot-claude/settings.json", json.dumps(settings).encode())
+    workflow = (
+        b"run: >\n  pytest tests/py/test_a.py\n  tests/py/test_project_state_hook.py\n\n"
+        b"other: pytest tests/py/test_project_state_hook.py tests/py/test_b.py\n"
+    )
+    _write(source, ".github/workflows/ci-pytest.yml", workflow)
+    _git(source, "add", "-A")
+    _git(source, "commit", "-q", "-m", "private skill")
+
+    assert publish.publish(source, env) == 0
+
+    tree = _pushed(public)
+    assert not set(private) & set(tree)
+    shipped = json.loads(_git(public, "show", "main:dot-claude/settings.json"))
+    assert shipped == {"hooks": {"SessionStart": [{"hooks": [keep]}]}}
+    ci = _git(public, "show", "main:.github/workflows/ci-pytest.yml")
+    assert "project_state" not in ci
+    assert "tests/py/test_a.py" in ci and "tests/py/test_b.py" in ci
+
+
+def test_a_private_reference_the_rewrite_misses_stops_the_publish(world, capsys):
+    source, _, _, env = world
+    _write(source, ".github/workflows/ci-pytest.yml", b"run: shellcheck dot-claude/hooks/project-state.sh\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-q", "-m", "stray reference")
+
+    assert publish.publish(source, env) == 1
+    assert "still names a private file" in capsys.readouterr().err

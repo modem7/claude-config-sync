@@ -3,7 +3,8 @@
 Only the PATHS whitelist (plus README.public.md as README.md) is copied;
 machines/, memory/, private/ and weekly-review/ are never published. Links
 are skipped, never followed or copied, and files keep their exact bytes and
-mode. Only files committed at HEAD are exported, never ignored or untracked
+mode. Paths naming the private project-lead skill are left out, and the
+settings and CI entries that run its hook and test are removed. Only files committed at HEAD are exported, never ignored or untracked
 ones. The public tree is regenerated from scratch (except .git) each run,
 and the safety guards run before anything is committed or pushed.
 
@@ -19,6 +20,7 @@ if __name__ == "__main__" and sys.version_info < (3, 12):
     print("publish needs Python 3.12 or newer.", file=sys.stderr)
     sys.exit(1)
 
+import json
 import os
 import re
 import shutil
@@ -42,6 +44,9 @@ PATHS = (
     "dot-claude/CLAUDE.md", "dot-claude/settings.json", "dot-claude/hooks", "dot-claude/agents",
     "dot-agents", "scripts", "integrations.example.json",
 )
+# Private even under a whitelisted folder: any path holding one of these (the
+# project-lead skill, its hook, that hook's test and their docs).
+PRIVATE_MARKERS = ("project-lead", "project-state", "project_state")
 _SLUG_RE = re.compile(r"github\.com[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 
 
@@ -55,6 +60,27 @@ def rewrite_issue_config(data: bytes, source_slug: str, public_slug: str) -> byt
     """Point the security-advisory link at the public repo instead of the source."""
     old = f"github.com/{source_slug}/security".encode()
     return data.replace(old, f"github.com/{public_slug}/security".encode())
+
+
+def is_private(rel: str) -> bool:
+    return any(marker in rel.lower() for marker in PRIVATE_MARKERS)
+
+
+def drop_private_hooks(data: bytes) -> bytes:
+    """settings.json without the hooks that run a private script."""
+    settings = json.loads(data)
+    for groups in settings.get("hooks", {}).values():
+        for group in groups:
+            group["hooks"] = [h for h in group.get("hooks", []) if not is_private(h.get("command", ""))]
+    return (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def drop_private_tests(data: bytes) -> bytes:
+    """A CI workflow without the private tests it names."""
+    names = "|".join(re.escape(marker) for marker in PRIVATE_MARKERS)
+    test = rf"tests/py/test_\w*(?:{names})\w*\.py"
+    data = re.sub(rf"(?m)^[ \t]*{test}[ \t]*\r?\n".encode(), b"", data)
+    return re.sub(rf"[ \t]+{test}".encode(), b"", data)
 
 
 def _git(repo: Path, *args: str):
@@ -157,6 +183,8 @@ def _publish(source: Path, env: Mapping[str, str]) -> int:
         # Only files committed at HEAD: ignored files (caches, .env, keys) never go out.
         modes: dict[str, str] = {}
         for mode, rel in _tracked(source, PATHS):
+            if is_private(rel):
+                continue
             _copy_tracked(source, mode, rel, pub / rel)
             modes[rel] = mode
         readme = [(mode, rel) for mode, rel in _tracked(source, ("README.public.md",)) if rel == "README.public.md"]
@@ -172,6 +200,20 @@ def _publish(source: Path, env: Mapping[str, str]) -> int:
         # Never ship repo settings: a repo made from the template inherits the
         # file, and the GitHub Settings app applies it there (visibility too).
         _remove(pub / ".github" / "settings.yml")
+        rewrites = [(pub / "dot-claude" / "settings.json", drop_private_hooks)]
+        rewrites += [(f, drop_private_tests) for f in (pub / ".github" / "workflows").glob("*.yml")]
+        for path, rewrite in rewrites:
+            if not path.is_file() or path.is_symlink():
+                continue
+            data = path.read_bytes()
+            if any(marker.encode() in data for marker in PRIVATE_MARKERS):
+                data = rewrite(data)
+                if any(marker.encode() in data for marker in PRIVATE_MARKERS):
+                    raise Fail(
+                        f"Nothing was published: {path.relative_to(pub).as_posix()} still names a private file.",
+                        "Teach the rewrite in claude_sync/publish.py that form, or remove the reference.",
+                    )
+                path.write_bytes(data)
         public_slug = github_slug(url)
         issue_config = pub / ".github" / "ISSUE_TEMPLATE" / "config.yml"
         if public_slug and issue_config.is_file() and not issue_config.is_symlink():

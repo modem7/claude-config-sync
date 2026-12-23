@@ -66,8 +66,6 @@ It reads only local state (no fetch, no `gh`, no lock) and takes well under a se
 
 The `cleanup` skill runs on Linux (`cleanup_linux.py`) and Windows (`cleanup_windows.py`). On Linux, a fifth `SessionStart` hook (`dot-claude/hooks/disk-space-warn.sh`; the fourth is the opt-in `linux-run doctor --line` worker check, which runs only when `LINUX_RUN_HOST` is set) shows one line when a local disk is 80% full or more, pointing to the `cleanup` skill. Below that it shows nothing, and it deletes nothing. Set `CC_DISK_WARN_PCT` (1 to 100) to change the threshold.
 
-A sixth `SessionStart` hook (`dot-claude/hooks/project-state.sh`) shows Claude the saved status and open questions of the current repo's projects, from the private state repo that the `project-lead` skill uses. It reads local files only and shows nothing when no state repo is set (`CC_PROJECT_STATE_DIR`, or the first line of `~/.claude/project-lead-state`) or the repo has no project there. Set `CC_PROJECT_STATE=0` to turn it off.
-
 A last `SessionStart` hook and a second `SessionEnd` hook run `dot-claude/hooks/session-extra.py`, which does nothing by default. A profile replaces it (`machines/<profile>/hooks/session-extra.py`) to run a job of its own when a session starts or ends. It is a Python file because profile `.sh` hooks are skipped on Windows.
 
 <details>
@@ -909,7 +907,7 @@ Neither download is hash-checked. Both are skipped with a message, not an error,
 `dot-claude/settings.json` and `dot-agents/skills/` ship with one person's picks. Prune, replace or ignore them.
 
 - **Plugins:** `frontend-design`, `code-review`, `commit-commands`, `security-guidance`, `docker`, `superpowers`, `savvy-progress` (`claude-kit` is pinned to a commit that Renovate moves; needs Claude Code 2.1.324+), `reflect-mod` (needs Claude Code 2.1.286+; makes a small Haiku call on each eligible short prompt; comes from the `modem7/claude-reflect` fork, which saves global rules to `~/.claude/rules/learned-<host>.md`, synced but never published) and a few others.
-- **Skills:** `find-skills`, `usage-audit`, `diagram-rules`, `batch-run`, `cleanup`, `linux-run` (with a `doctor` check, and an opt-in SessionStart worker check when `LINUX_RUN_HOST` is set) and `project-lead` (plans a project with you, then runs it milestone by milestone from files in a private state repo and brings back the decisions; after each milestone it proposes fixes for what got in the way and changes nothing without a yes) as examples.
+- **Skills:** `find-skills`, `usage-audit`, `diagram-rules`, `batch-run`, `cleanup` and `linux-run` (with a `doctor` check, and an opt-in SessionStart worker check when `LINUX_RUN_HOST` is set) as examples.
 - **Agents:** small subagents, each with a default model that the caller can change to suit the task. Haiku for mechanical checks (`search`, `audit`, `pr-shepherd`, `config-sync-checker`), Sonnet where judgement is needed (`ci-debugger`, `renovate-triage`, `docs-sync`, `research`, `script-writer`) and Opus for `code-reviewer` and `shell-reviewer`. Full reference in [`docs/agents.md`](docs/agents.md). Anything tied to your own setup belongs in a machine profile.
 
 Browse [claudedirectory.org](https://www.claudedirectory.org) and the official plugin listings for more.

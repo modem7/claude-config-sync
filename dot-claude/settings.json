@@ -138,11 +138,6 @@
           },
           {
             "type": "command",
-            "command": "\"$HOME/.claude/hooks/project-state.sh\"",
-            "timeout": 5
-          },
-          {
-            "type": "command",
             "command": "[ -f \"$HOME/.claude/hooks/session-extra.py\" ] && { cd \"$HOME\" && if py -3 -c '' >/dev/null 2>&1; then P='py -3'; else P=python3; fi; timeout 55 $P \"$HOME/.claude/hooks/session-extra.py\"; }; true",
             "timeout": 60
           }

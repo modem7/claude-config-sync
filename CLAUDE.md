@@ -23,7 +23,7 @@ This repo syncs Claude Code's global config (`CLAUDE.md`, `settings.json`, `keyb
 - `dot-claude/rules/`, `dot-claude/commands/` and `dot-claude/keybindings.json` sync to every machine but are kept out of `PATHS` in `claude_sync/publish.py`, so the public mirror never gets them.
 - Develop in a separate `git worktree` cut from `origin/<default>`, not in the live clone: while a sync PR is pending, the live clone's working tree carries that pending state.
 - Do not edit `memory/` or `machines/` by hand unless the task is about them. Sync rewrites them.
-- Code, tests and docs outside `machines/`, `memory/`, `private/` and `weekly-review/` must stay generic: placeholder hostnames (`host-a`, `host-b`), no personal paths, names or servers. They are published to the public template.
+- Code, tests and docs outside `machines/`, `memory/`, `private/` and `weekly-review/` must stay generic: placeholder hostnames (`host-a`, `host-b`), no personal paths, names or servers. They are published to the public template, except paths naming `project-lead` or `project-state` (`PRIVATE_MARKERS` in `claude_sync/publish.py`).
 - When you change `README.md`, change the shared sections of `README.public.md` in the same PR. It is the public mirror's README.
 - Agents in `dot-claude/agents/` are published, so they must be generic: no personal hosts, URLs, repos or paths. An agent tied to one setup goes in `machines/<profile>/agents/`. A profile agent with the same name replaces the shared one on that machine, so keep the two in step when you change either.
 - Python: standard library only, Python 3.12+. Shell scripts: `shellcheck get.sh install.sh claude-sync.sh npm-tools.sh gh-tools.sh python-tools.sh` must pass.
