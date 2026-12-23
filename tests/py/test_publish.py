@@ -446,7 +446,9 @@ def test_private_skill_is_never_published(world):
     private = (
         "dot-agents/skills/project-lead/SKILL.md",
         "dot-claude/hooks/project-state.sh",
+        "dot-claude/hooks/project-state-budget.sh",
         "tests/py/test_project_state_hook.py",
+        "tests/py/test_project_state_budget_hook.py",
         "docs/project-lead/system-map.png",
         "docs/superpowers/specs/2026-01-01-project-lead-design.md",
     )
@@ -454,7 +456,11 @@ def test_private_skill_is_never_published(world):
         _write(source, rel, b"private\n")
     keep = {"type": "command", "command": "keep.sh"}
     drop = {"type": "command", "command": '"$HOME/.claude/hooks/project-state.sh"'}
-    settings = {"hooks": {"SessionStart": [{"hooks": [keep, drop]}]}}
+    budget = {"type": "command", "command": '"$HOME/.claude/hooks/project-state-budget.sh"'}
+    settings = {"hooks": {
+        "SessionStart": [{"hooks": [keep, drop]}],
+        "PreToolUse": [{"matcher": "Agent|Task", "hooks": [budget]}],
+    }}
     _write(source, "dot-claude/settings.json", json.dumps(settings).encode())
     workflow = (
         b"run: >\n  pytest tests/py/test_a.py\n  tests/py/test_project_state_hook.py\n\n"
@@ -469,7 +475,7 @@ def test_private_skill_is_never_published(world):
     tree = _pushed(public)
     assert not set(private) & set(tree)
     shipped = json.loads(_git(public, "show", "main:dot-claude/settings.json"))
-    assert shipped == {"hooks": {"SessionStart": [{"hooks": [keep]}]}}
+    assert shipped == {"hooks": {"SessionStart": [{"hooks": [keep]}], "PreToolUse": []}}
     ci = _git(public, "show", "main:.github/workflows/ci-pytest.yml")
     assert "project_state" not in ci
     assert "tests/py/test_a.py" in ci and "tests/py/test_b.py" in ci

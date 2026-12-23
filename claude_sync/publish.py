@@ -72,6 +72,7 @@ def drop_private_hooks(data: bytes) -> bytes:
     for groups in settings.get("hooks", {}).values():
         for group in groups:
             group["hooks"] = [h for h in group.get("hooks", []) if not is_private(h.get("command", ""))]
+        groups[:] = [group for group in groups if group["hooks"]]
     return (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode()
 
 
