@@ -153,6 +153,8 @@ Neither the model nor a hook can run `/clear` or `/compact`, so the lead suggest
 
 ### Retro and self-improvement (stage two)
 
+Superseded in part by `2026-12-23-project-lead-retro-design.md` (runs after Ship; output stays in the state repo; duplicates are caught by the ticket search, not by reading the weekly review).
+
 At the end of each milestone the lead looks for two things:
 
 - **Gaps:** a prompt used for the third time, a manual step, a correction you keep making. These suggest a new skill, agent, hook, rule or memory.

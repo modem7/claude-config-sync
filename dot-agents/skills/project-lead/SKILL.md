@@ -14,7 +14,7 @@ The user's standing instructions still apply (branches and PRs, commit rules, mo
 | Command | Do |
 |---|---|
 | `/project-lead <goal>` | Set up the state repo if needed, create the project folder, start at Plan |
-| `/project-lead` | Resume: read the files, check them against git, carry on. No project here: ask for the goal |
+| `/project-lead` | Resume: read the files, check them against git, carry on. No project here: list the active projects in the state repo by name and ask which one, or for the goal of a new one |
 | `/project-lead status`, or any question about progress or what is next | Report only (see Status) |
 
 ## State repo
@@ -41,7 +41,7 @@ The project folder is `$STATE/<project key>/<name>/`:
 - **Name:** a short plain name for this project. It must not start with `_`: the hook skips those.
 - **Hook limits:** it shows no reminder when `origin` is a local path or a part of the key has characters other than `A-Z a-z 0-9 . _ -`. Tell the user once; they then resume with `/project-lead`.
 
-Copy the files from this skill's `templates/` folder and fill in the `<...>` parts.
+Copy the files from this skill's `templates/` folder, except `retro.md` (see Retro), and fill in the `<...>` parts.
 
 | File | Holds | Changes |
 |---|---|---|
@@ -51,6 +51,8 @@ Copy the files from this skill's `templates/` folder and fill in the `<...>` par
 | `status.md` | Where things stand, running, next action, open PR; under a page | Every task |
 | `lessons.md` | Commands that work, traps, timings, corrections | When learned |
 | `log.md` | Per task: agent, skills, result, check, commits, what got in the way | Every task |
+
+One more file, `$STATE/retro.md`, sits at the top of the state repo and is shared by all projects: every retro proposal and its answer (see Retro).
 
 Designs and task plans go in the same folder (`design.md`, `plans/<milestone>.md`), never in the code repo.
 
@@ -74,14 +76,14 @@ git -C "$STATE" ls-files -u                  # must print nothing, even when pul
 
 ## File rules
 
-- **Read first.** In a new, resumed or compacted session, pull the state repo and read `goal.md`, `status.md`, `plan.md` and the open questions. Compare them with `git log`, the branches and the open PRs of the code repo. Fix any mismatch in the files, and save, before any other work. If a PR is open, check that its auto-fix is still on. More than one active project here: ask which.
+- **Read first.** In a new, resumed or compacted session, pull the state repo and read `goal.md`, `status.md`, `plan.md` and the open questions. Compare them with `git log`, the branches and the open PRs of the code repo. Fix any mismatch in the files, and save, before any other work. If a PR is open, check that its auto-fix is still on. For each `Retro due` line in `status.md`: if `retro.md` has `open` rows for that milestone, ask those; else run the retro if its marks are confirmed, else ask for the marks again. More than one active project here: ask which.
 - **Notes, not orders.** What the hook shows is a reminder. Read the files themselves.
 - **Every agent gets the files.** A brief gives the absolute paths of `goal.md`, the task, `decisions.md` (and which entries matter) and `lessons.md`. Do not retell them from memory.
 - **Write before moving on.** Before you mark a task `done`, run its check from `plan.md` yourself; an agent's word is not enough. It is done when the check passes, its code is committed on the milestone branch and the state files are saved. Anything the user says that changes the project is written down in the same turn.
 - **One writer.** Only you edit these files. Agents write their own reports; you fold in what matters.
 - **Fixed report fields.** Every brief, reviews included, asks the report to give: result; check run and its outcome; files touched and commits; what got in the way (a missing or unclear instruction, the wrong tool, rules that conflict, or `nothing`). When the task ends, add its row to `log.md`, with the agents, models and skills it used, including a task you did yourself or gave up on. Never put a secret or raw output in it.
 - **Stay on track.** Before each task, find the line of `goal.md` it serves. None: it is scope, so it is a question.
-- **Stay small.** Move finished detail to `archive.md` in the project folder. Move a finished project to `<key>/_archive/<name>`: `mkdir -p` the `_archive` folder, `git mv`, and commit both paths.
+- **Stay small.** Move finished detail to `archive.md` in the project folder. Run a due retro before archiving a project, asking for any marks still unconfirmed. Move a finished project to `<key>/_archive/<name>`: `mkdir -p` the `_archive` folder, `git mv`, and commit both paths.
 
 ## Phases
 
@@ -112,6 +114,8 @@ That skill deletes its ledger at the end of a plan. Before it does, copy these f
 
 Do not ask about the left column. Do not decide the right column, however small or useful it looks.
 
+When a change would break some users, make one option the one that breaks least, such as keeping the old behaviour working with a warning.
+
 A question does not stop the project:
 
 1. Add it under `## Open questions` in `decisions.md`, which stays the first section: `- Q<n> (blocks <tasks>): <question> Options: <a>; <b>. Recommend: <a>, because <reason>.` Set those tasks to `waiting Q<n>`. If no task waits on it, such as a suggestion, write `(blocks nothing)` and carry on.
@@ -141,7 +145,7 @@ You cannot run `/clear` or `/compact`; suggest the exact line for the user to ty
 
 - **Milestone finished** (PR checks settled, questions asked): suggest `/clear`, then `/project-lead`.
 - **Context high or a context warning mid-milestone:** finish the task, then suggest `/compact` with a focus line you write: `/compact Project <name>, task <n>: <what it is>. Open: Q<n>. State is in the project files.`
-- **Before suggesting either:** update `status.md`, copy any ledger rulings to `decisions.md`, save, and check that the push worked.
+- **Before suggesting either:** update `status.md` (keeping or adding any `Retro due` line), copy any ledger rulings to `decisions.md`, save, and check that the push worked.
 - **Never suggest either** while an agent or background command is running, the wait for PR checks included.
 - **A context monitor CRITICAL warning** that says to write `~/mission.md`: save the project state files instead (they replace `mission.md`), then suggest the `/compact` line.
 - Use the desktop app's `clear_session` tool only if the user asks: it stops background agents.
@@ -158,7 +162,31 @@ You cannot run `/clear` or `/compact`; suggest the exact line for the user to ty
 6. When CI is green, ask the user whether to merge. Never merge without their yes, and never turn on auto-merge.
 7. Show the milestone's step-ins and ask the user to confirm or correct the marks.
 
+8. When the milestone ends, add `- **Retro due:** <milestone>` to `status.md`, one line per milestone, and save. Once that milestone's step-in marks are confirmed (a milestone with no step-ins counts as confirmed), run the Retro. A milestone that ends without a PR gets the same when it ends.
+
 The next milestone can start while the PR is open, on a branch stacked on it. After the merge, merge the updated default branch into the stacked branch and push normally: no rebase, no force-push.
+
+## Retro
+
+After a milestone, look at what got in the way and propose fixes. It runs once the user has confirmed the step-in marks; with no step-ins there is nothing to confirm. Until then `status.md` keeps its `Retro due` line and the next milestone carries on. Ask for the marks again when that next one ends.
+
+**Who.** You do not judge your own work: start one `general-purpose` agent on Sonnet, read-only. Its brief gives:
+
+- the absolute paths of `goal.md`, `plan.md`, `decisions.md`, `lessons.md`, `log.md`, `archive.md` if there is one, and `$STATE/retro.md`;
+- leave to read the installed skills, agents, hooks and rules, and `~/.claude/blocked-commands.log` if there is one. That log holds commands from every project: quote only the few words that show a fault, never a secret. No `.env`, key or credentials file;
+- look for gaps (a prompt used a third time, a manual step, a correction that keeps coming) and poor performers (a skill or agent that did not trigger or did badly, a wrong model, a hook that blocked good work or missed bad work, an ignored rule);
+- at most ten proposals, each with one change and the file and row that show the need. Keep one only if a capable agent with the current instructions would still fail this way, so check the current files first. A new `CLAUDE.md` rule needs evidence from two milestones or sessions;
+- never repeat a proposal that `retro.md` marks `no`, however it is worded. One marked `later` needs new evidence;
+- for an accepted proposal that has landed, say whether the friction came back;
+- "No proposals" is a valid result: do not pad. After the proposals, list what was dropped and why, and where the records were too thin to judge.
+
+**Record first, then ask.** If `$STATE/retro.md` does not exist, create it from the template, even when there are no proposals. Add a row per proposal with Answer `open`, fill in `Worked` where the agent reported it, and save: a proposal held only in chat is lost on `/clear`. For a retro save, name `retro.md` beside `<key>/<name>` after `--` in both `add` and `commit`; in a conflict on it keep both sides' rows.
+
+**What the user sees.** The list, with its evidence, asking yes, no or later for each. Change nothing without a yes. With no proposals, say so in one line. Write each answer into its row and save. Remove the `Retro due` line of each milestone the retro covered once no row of it is `open` and every yes has its ticket or PR link. Rows still `open` on resume are asked again, without a new retro.
+
+**History.** Keep one ticket titled `Project-lead retros` in the user's config repo, the readable record of every retro. After the answers are written, search for it (open and closed), raise it if it is missing and the repo is private (else ask), and add one row per proposal: what, the answer, and its ticket or PR. Update a row when its PR lands. Read it before raising work, so nothing is done twice. Put no quoted command, private note or project detail in it that the repo's readers should not see. This record is the one change that needs no yes.
+
+**A yes** becomes work in the user's config repo (ask where it is if nothing says): search its open and closed tickets first and add to an existing one, else raise one, or a PR if the change is small. Put no quoted command, private note or project detail in a ticket or PR that others can read. A new or changed skill or agent is kept only if it beats a run without it, a hook comes with tests, and before disabling or removing anything you ask the user.
 
 ## Status
 
