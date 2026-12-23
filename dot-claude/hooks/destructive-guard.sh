@@ -25,6 +25,7 @@
 # WHAT IT ALLOWS (exit 0):
 #   - rm -rf on specific project subdirectories (node_modules, dist, build)
 #   - git reset --soft, git reset HEAD
+#   - rm -rf written inside quotes for grep, echo or git commit
 #   - All non-destructive commands
 #
 # CONFIGURATION:
@@ -67,13 +68,53 @@ if printf '%s' "$COMMAND" | grep -qE "rm\\s.*\\-\\-no-preserve-root"; then
     exit 2
 fi
 
+# A delete command that is only quoted text (a search pattern, a commit message)
+# never runs. Allow that only when every command on the line just reads or prints
+# its arguments, and nothing is left that could hide or execute one.
+delete_is_only_quoted_text() {
+    local bare segment
+    bare=$(printf '%s' "$COMMAND" |
+        LC_ALL=C sed -z -E "s/'[^']*'|\"([^\"\$\`\\\\]|\\\\[^\`])*\"/Q/g") || return 1
+    bare=$(printf '%s' "$bare" |
+        LC_ALL=C sed -E 's@(2>&1|2?>/dev/null)([[:blank:];&|]|$)@ \2@g') || return 1
+    [[ -n "$bare" ]] || return 1
+    printf '%s' "$bare" | LC_ALL=C grep -aqE '[][\\`$(){}<>#!"'\'']|\brm\b'
+    # Only "no match" (1) continues: a match or a grep failure both block.
+    (( $? == 1 )) || return 1
+    # printf is not a reader: printf -v can run code and overwrite variables.
+    while IFS= read -r segment; do
+        [[ "$segment" =~ ^[[:space:]]*$ ]] && continue
+        [[ "$segment" =~ ^[[:space:]]*(grep|egrep|fgrep|echo|head|tail|wc|git[[:space:]]+commit)([[:space:]]|$) ]] || return 1
+    done <<< "${bare//[;&|]/$'\n'}" || return 1
+    return 0
+}
+
 # --- Check 1: rm -rf on dangerous paths ---
-if printf '%s' "$COMMAND" | grep -qE 'rm\s+(-[rf]+\s+)*(\/$|\/\s|\/[^a-z]|\/home|\/etc|\/usr|\/var|\/mnt|~\/|~\s*$|\.\.\/|\.\.\s*$|\.\s*$|\.\/\s*$)'; then
+# The shell drops quotes and backslashes, so "/home/x" and /ho\me/x are both
+# /home/x. Check the command as written first, then without them, so this can
+# only block more than the raw check. The second pass needs rm to start a word,
+# or "confirm" . would read as confirm .
+DELETE_RE='rm\s+(-[rf]+\s+)*(\/$|\/\s|\/[^a-z]|\/home|\/etc|\/usr|\/var|\/mnt|~\/|~\s*$|\.\.\/|\.\.\s*$|\.\s*$|\.\/\s*$)'
+DELETE_CMD=""
+if ! delete_is_only_quoted_text; then
+    continuation=$'\\\n'
+    # Quoted, so the backslash is literal and not a pattern escape.
+    # jq on Windows returns CRLF, so drop CR before looking for continuations.
+    stripped=${COMMAND//$'\r'/}
+    stripped=${stripped//"$continuation"/}
+    stripped=${stripped//[\"\'\\]/}
+    if printf '%s' "$COMMAND" | grep -qE "$DELETE_RE"; then
+        DELETE_CMD=$COMMAND
+    elif printf '%s' "$stripped" | grep -qE "(^|[^[:alnum:]_-])$DELETE_RE"; then
+        DELETE_CMD=$stripped
+    fi
+fi
+if [[ -n "$DELETE_CMD" ]]; then
     # Exception: safe directories
     SAFE=0
     IFS=':' read -ra DIRS <<< "$SAFE_DIRS"
     for dir in "${DIRS[@]}"; do
-        if printf '%s' "$COMMAND" | grep -qE "rm\s+.*${dir}\s*$|rm\s+.*${dir}/"; then
+        if printf '%s' "$DELETE_CMD" | grep -qE "rm\s+.*${dir}\s*$|rm\s+.*${dir}/"; then
             SAFE=1
             break
         fi
@@ -83,7 +124,7 @@ if printf '%s' "$COMMAND" | grep -qE 'rm\s+(-[rf]+\s+)*(\/$|\/\s|\/[^a-z]|\/home
     # Why: GitHub #36640 — rm -rf on a dir with NFS mount deleted production data
     if (( SAFE == 0 )); then
         # Extract the target path from the rm command
-        TARGET_PATH=$(printf '%s' "$COMMAND" | grep -oP 'rm\s+(-[rf]+\s+)*\K\S+')
+        TARGET_PATH=$(printf '%s' "$DELETE_CMD" | grep -oP 'rm\s+(-[rf]+\s+)*\K\S+')
         if [ -n "$TARGET_PATH" ] && command -v findmnt &>/dev/null; then
             if findmnt -n -o TARGET --submounts "$TARGET_PATH" 2>/dev/null | grep -q .; then
                 log_block "rm on path with mounted filesystem"

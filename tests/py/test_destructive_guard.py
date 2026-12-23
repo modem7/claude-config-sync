@@ -1,4 +1,8 @@
-"""The force-checkout check must stay inside the git command it belongs to."""
+"""Two checks of destructive-guard.sh that must not match too widely or too narrowly.
+
+The force-checkout check must stay inside the git command it belongs to, and the
+delete check must ignore a delete command that is only quoted text for a reader.
+"""
 
 from __future__ import annotations
 
@@ -77,4 +81,95 @@ def test_force_checkout_is_blocked(command: str, tmp_path: Path) -> None:
     ],
 )
 def test_force_flag_of_a_later_command_is_allowed(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -rn 'rm -rf /' docs",
+        'grep -n "rm -rf /" hook.sh | head -5',
+        'grep -E "rm\\s+-rf /" hook.sh 2>/dev/null',
+        "echo 'never run rm -rf /'",
+        "echo 'rm -rf ~/' >/dev/null; grep 'rm -rf /' f 2>/dev/null",
+        'git commit -m "guard: stop rm -rf / in quotes from matching"',
+        "git commit -m 'first line\nrm -rf / is only text here'",
+        'echo "it\'s rm -rf / in text" 2>&1 | tail -1',
+    ],
+)
+def test_delete_text_quoted_for_a_reader_is_allowed(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf /",
+        "bash -c 'rm -rf /'",
+        "ssh host 'rm -rf /'",
+        "eval 'rm -rf /'",
+        "echo 'rm -rf /' | sh",
+        "echo 'rm -rf /' | xargs -I{} sh -c {}",
+        "echo 'rm -rf /' > run.sh; bash run.sh",
+        "echo 'rm -rf /' >> ~/.bashrc",
+        'echo "$(rm -rf /)"',
+        'echo "`rm -rf /`"',
+        "echo \\'; rm -rf / ; echo \\'",
+        "echo \"it's\"; rm -rf / ; echo \"'\"",
+        "echo a # '\nrm -rf /\n'",
+        "echo ok\nrm -rf /",
+        "echo ok & rm -rf /",
+        "grep x <(rm -rf /)",
+        "cat <<'EOF' | bash\nrm -rf /\nEOF",
+        "rg --pre 'rm -rf /' x .",
+        "printf -v 'a[$(rm -rf /)]' x",
+        "printf -v GIT_EDITOR 'rm -rf / #'; git commit",
+        "echo 'rm -rf / #' x2>&1run.sh",
+        "echo 'rm -rf /' >/dev/nullx",
+        "echo 'rm -rf / #' x2>&1\rrun.sh",
+        "echo 'rm -rf / #' x2>&1\frun.sh",
+        "echo 'rm -rf / #' >/dev/null\vx",
+        "git -c core.editor=x commit -m 'rm -rf /'",
+        "find . -exec sh -c 'rm -rf /' ';'",
+    ],
+)
+def test_delete_that_could_run_is_blocked(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'rm -rf "/"',
+        'rm -rf "/home/x"; echo done',
+        "rm -rf '/etc'",
+        'rm -rf "~/"',
+        'rm "-rf" /home/x',
+        "'rm' -rf /",
+        'rm -rf /ho""me/x',
+        "rm -rf \\/etc",
+        "rm -rf /ho\\me/x",
+        "r\\m -rf /",
+        "rm -rf \\\n/home/x",
+        '/bin/"rm" -rf /',
+    ],
+)
+def test_quoted_delete_of_a_sensitive_path_is_blocked(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'rm -rf "node_modules"',
+        'rm -rf "./dist/"',
+        'rm -f "/tmp/x"',
+        'rm -rf "/home/x/node_modules"',
+        'rg "confirm" .',
+        'rg "alarm" ../src',
+        "cd src && grep -rn 'platform' .",
+        'docker run --rm "/IMG"',
+    ],
+)
+def test_quoted_delete_of_a_safe_path_is_allowed(command: str, tmp_path: Path) -> None:
     assert run_guard(command, tmp_path / "blocked.log") == 0
