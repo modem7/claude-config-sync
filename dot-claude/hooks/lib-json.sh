@@ -20,7 +20,7 @@ _json_find_py() {
     [[ -n "$_JSON_PY" ]] && return 0
     local c
     for c in python3 python; do
-        if command -v "$c" >/dev/null 2>&1 && "$c" -c '' >/dev/null 2>&1; then
+        if command -v "$c" >/dev/null 2>&1 && "$c" -I -X utf8 -c '' >/dev/null 2>&1; then
             _JSON_PY="$c"
             return 0
         fi
@@ -33,9 +33,11 @@ _json_have_jq() {
 }
 
 # Run Python with UTF-8 I/O; the program is argv 1, the rest are its arguments.
+# -I: a hook runs in the project's folder, and without it a json.py there would
+# be imported and run. It also ignores PYTHONUTF8, hence -X utf8.
 _json_py() {
     _json_find_py || return 127
-    PYTHONUTF8=1 "$_JSON_PY" "$@"
+    "$_JSON_PY" -I -X utf8 "$@"
 }
 
 json_tools_missing() {

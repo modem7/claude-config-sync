@@ -12,10 +12,10 @@
 #   .sh    — bash -n
 #   .bash  — bash -n
 #   .json  — jq empty (or Python's json when jq is missing)
-#   .yaml  — python3 yaml.safe_load (if PyYAML installed)
-#   .yml   — python3 yaml.safe_load (if PyYAML installed)
+#   .yaml  — python3 yaml.safe_load (needs PyYAML and Python 3.11+)
+#   .yml   — python3 yaml.safe_load (needs PyYAML and Python 3.11+)
 #   .js    — node --check (if node installed)
-#   .ts    — npx tsc --noEmit (if tsc available) [EXPERIMENTAL]
+#   .ts    — tsc --noEmit (an installed tsc, never the project's) [EXPERIMENTAL]
 #
 # TRIGGER: PostToolUse
 # MATCHER: "Edit|Write"
@@ -44,9 +44,53 @@ fi
 
 EXT="${FILE_PATH##*.}"
 
+# PATH without anything the project could have put there, for node and tsc (and
+# whatever their launchers look up): no empty or relative entry, nothing under a
+# node_modules, no version manager's shim (it can run the project's choice), and
+# nothing inside the project. That is the outermost folder with a .git around the
+# session, the file and CLAUDE_PROJECT_DIR (a submodule or a nested worktree is
+# part of it), or the folder itself. A .git in HOME or above does not count, or a
+# global install under HOME would be lost.
+# Builtins only: an external command here would be found on the unfiltered PATH.
+# It moves between folders, so call it only inside $( ).
+safe_path() {
+    local start=$PWD dir file walk root entry home manager out="" roots=() CDPATH=
+    shopt -s nocasematch
+    cd -P "$HOME" 2>/dev/null && home=$PWD
+    file=${FILE_PATH//\\//}
+    [[ "$file" == */* ]] || file="./$file"
+    for dir in . "${file%/*}/" "${CLAUDE_PROJECT_DIR:-.}"; do
+        cd "$start" && cd -P "$dir" 2>/dev/null || continue
+        root=$PWD walk=$PWD
+        while [[ -n "$walk" && "$home/" != "${walk%/}/"* ]]; do
+            [[ -e "$walk/.git" ]] && root=$walk
+            walk=${walk%/*}
+        done
+        [[ "$home/" == "${root%/}/"* ]] || roots+=("$root")
+    done
+    # A version manager moved from its usual folder is left out like a project.
+    for manager in "${VOLTA_HOME:-}" "${ASDF_DATA_DIR:-}" "${MISE_DATA_DIR:-}" "${PROTO_HOME:-}"; do
+        [[ -n "$manager" ]] && cd "$start" && cd -P "$manager" 2>/dev/null || continue
+        [[ "$home/" == "${PWD%/}/"* ]] || roots+=("$PWD")
+    done
+    while IFS= read -r -d : entry; do
+        [[ "$entry" == /* ]] || continue
+        cd -P "$entry" 2>/dev/null || continue
+        case "$PWD/" in
+            */node_modules/*|*/shims/*|*/volta/*|*/.volta/*|*/.asdf/*) continue ;;
+        esac
+        for root in ${roots[@]+"${roots[@]}"}; do
+            [[ "$PWD/" == "${root%/}/"* ]] && continue 2
+        done
+        out="${out:+$out:}$entry"
+    done <<<"$PATH:"
+    printf '%s' "$out"
+}
+
 case "$EXT" in
     py)
-        if python3 -m py_compile "$FILE_PATH" 2>&1; then
+        # -I: do not import modules from the project's folder
+        if python3 -I -m py_compile "$FILE_PATH" 2>&1; then
             :  # silent on success
         else
             echo "SYNTAX ERROR (Python): $FILE_PATH" >&2
@@ -66,10 +110,15 @@ case "$EXT" in
         fi
         ;;
     yaml|yml)
-        if python3 -c "import yaml" 2>/dev/null; then
-            if python3 -c "
+        # -P keeps the project's folder off the import path and -E ignores a
+        # PYTHONPATH that names it, so a yaml.py there does not run. Not -I: that
+        # would also hide a PyYAML from pip install --user. Filtering sys.path in
+        # the code is too late: Python 3.13+ imports linecache before it runs.
+        # -P needs Python 3.11; an older python3 skips the check.
+        if python3 -E -P -c "import yaml" 2>/dev/null; then
+            if python3 -E -P -c "
 import yaml, sys
-with open(sys.argv[1]) as f:
+with open(sys.argv[1], \"rb\") as f:
     yaml.safe_load(f)
 " "$FILE_PATH" 2>&1; then
                 :
@@ -79,8 +128,9 @@ with open(sys.argv[1]) as f:
         fi
         ;;
     js)
-        if command -v node &>/dev/null; then
-            if node --check "$FILE_PATH" 2>&1; then
+        SAFE=$(safe_path)
+        if NODE=$(PATH="$SAFE" command -v node); then
+            if PATH="$SAFE" "$NODE" --check "$FILE_PATH" 2>&1; then
                 :
             else
                 echo "SYNTAX ERROR (JavaScript): $FILE_PATH" >&2
@@ -88,9 +138,11 @@ with open(sys.argv[1]) as f:
         fi
         ;;
     ts)
-        # EXPERIMENTAL: TypeScript check requires tsc in PATH
-        if command -v npx &>/dev/null; then
-            if npx tsc --noEmit "$FILE_PATH" 2>&1; then
+        # EXPERIMENTAL. Only a tsc installed outside the project: npx would run the
+        # one in its node_modules, which is the project's own code.
+        SAFE=$(safe_path)
+        if TSC=$(PATH="$SAFE" command -v tsc); then
+            if PATH="$SAFE" "$TSC" --noEmit "$FILE_PATH" 2>&1; then
                 :
             else
                 echo "SYNTAX ERROR (TypeScript) [experimental]: $FILE_PATH" >&2

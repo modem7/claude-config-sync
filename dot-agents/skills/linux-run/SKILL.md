@@ -10,9 +10,9 @@ Run Linux-only work on a disposable worker. Claude, its memory and its settings 
 ## When to use
 
 - The command needs Linux (a package, a toolchain, a service, a Docker image) and the local OS cannot run it.
-- Not for work that runs locally, and not for anything that needs secrets: the worker has none and gets none. Never put a token or password in a script or file you send.
+- Not for work that runs locally (a `project-lead` run is the exception: it uses the worker first, and follows its own rules for non-Docker work when there is no worker or it does not answer), and never for anything that needs secrets: the worker has none and gets none. Never put a token or password in a script or file you send.
 
-If `LINUX_RUN_HOST` is not set, say so and stop; do not guess a host. If the user names another Linux host to test on, use that instead.
+If `LINUX_RUN_HOST` is not set, say so and stop (except for non-Docker work in a `project-lead` run, as above; Docker never runs locally); do not guess a host. If the user names another Linux host to test on, use that instead.
 
 ## How
 

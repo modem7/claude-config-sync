@@ -135,6 +135,11 @@
             "type": "command",
             "command": "\"$HOME/.claude/hooks/disk-space-warn.sh\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"$HOME/.claude/hooks/project-state.sh\"",
+            "timeout": 5
           }
         ]
       }
