@@ -68,6 +68,8 @@ The `cleanup` skill runs on Linux (`cleanup_linux.py`) and Windows (`cleanup_win
 
 A sixth `SessionStart` hook (`dot-claude/hooks/project-state.sh`) shows Claude the saved status and open questions of the current repo's projects, from the private state repo that the `project-lead` skill uses. It reads local files only and shows nothing when no state repo is set (`CC_PROJECT_STATE_DIR`, or the first line of `~/.claude/project-lead-state`) or the repo has no project there. Set `CC_PROJECT_STATE=0` to turn it off.
 
+A last `SessionStart` hook and a second `SessionEnd` hook run `dot-claude/hooks/session-extra.py`, which does nothing by default. A profile replaces it (`machines/<profile>/hooks/session-extra.py`) to run a job of its own when a session starts or ends. It is a Python file because profile `.sh` hooks are skipped on Windows.
+
 <details>
 <summary><b>How the status line reaches you and Claude</b></summary>
 

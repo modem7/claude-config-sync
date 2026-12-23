@@ -140,6 +140,11 @@
             "type": "command",
             "command": "\"$HOME/.claude/hooks/project-state.sh\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$HOME/.claude/hooks/session-extra.py\" ] && { cd \"$HOME\" && if py -3 -c '' >/dev/null 2>&1; then P='py -3'; else P=python3; fi; timeout 55 $P \"$HOME/.claude/hooks/session-extra.py\"; }; true",
+            "timeout": 60
           }
         ]
       }
@@ -152,6 +157,11 @@
             "command": "[ -x \"$HOME/claude-config/claude-sync.sh\" ] && { timeout 50 \"$HOME/claude-config/claude-sync.sh\" sync >> \"$HOME/.claude/claude-config-sync.log\" 2>&1; rc=$?; echo \"claude-sync-hook: SessionEnd exit=$rc $(date -u +%Y-%m-%dT%H:%M:%SZ)\" >> \"$HOME/.claude/claude-config-sync.log\"; if [ \"$rc\" -eq 0 ]; then echo '{\"systemMessage\": \"Synced config saved.\"}'; else echo '{\"systemMessage\": \"claude-config sync failed - see claude-config-sync.log\"}'; fi; }; true",
             "timeout": 60,
             "statusMessage": "Syncing claude-config..."
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$HOME/.claude/hooks/session-extra.py\" ] && { cd \"$HOME\" && if py -3 -c '' >/dev/null 2>&1; then P='py -3'; else P=python3; fi; timeout 55 $P \"$HOME/.claude/hooks/session-extra.py\"; }; true",
+            "timeout": 60
           }
         ]
       }
