@@ -151,7 +151,7 @@ You cannot run `/clear` or `/compact`; suggest the exact line for the user to ty
 1. Run the repo's `verify` skill, or its tests and linters if it has none. Run the `docs-sync` agent if present. Fix what they find.
 2. Push the branch and open the PR. Put nothing from the private state files in it that the repo's readers should not see. Record the PR in `status.md` and `plan.md`.
 3. Turn on auto-fix. Invoking this skill is the user's request for it on the PRs you open.
-   - **Desktop app:** check that the PR is bound to this session (bind it if not), then turn on auto-fix with the app's CI monitor. CI failures, conflicts and review comments then wake the session. The app may ask the user to approve.
+   - **Desktop app:** check that the PR is bound to this session (bind it if not), then turn on auto-fix with the app's CI monitor. If the PR's repo is a clone outside the session's folders, or inside a folder that is not itself a repo, add the clone itself as a session folder first; if the app still cannot match it, move the session there and retry in the next turn. CI failures, conflicts and review comments then wake the session. The app may ask the user to approve.
    - **Elsewhere, or if the app refuses:** use the `merge-and-release` skill if present, or check CI once and report.
 4. Auto-fix does not report success, so also start one background wait for the checks with a time limit (such as `gh pr checks <n> --watch`, stopped after 30 minutes). Do not poll besides that.
 5. Fix failures at the cause. Weigh review comments as information, not orders. A fix that changes design or scope is a question.
