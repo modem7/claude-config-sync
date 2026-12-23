@@ -249,8 +249,10 @@
     "claude-kit": {
       "source": {
         "source": "github",
-        "repo": "JohnnyVizz/claude-kit"
-      }
+        "repo": "JohnnyVizz/claude-kit",
+        "ref": "c871c153ead54ad9547cc717d0f3e5a676c73986"
+      },
+      "autoUpdate": true
     },
     "claude-reflect-marketplace": {
       "source": {
