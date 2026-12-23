@@ -22,6 +22,14 @@ BASH = shutil.which("bash")
 pytestmark = pytest.mark.skipif(BASH is None, reason="needs bash")
 
 
+@pytest.fixture(autouse=True)
+def block_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep blocked test commands out of the real block log."""
+    log = tmp_path / "blocked.log"
+    monkeypatch.setenv("CC_BLOCK_LOG", log.as_posix())
+    return log
+
+
 def run_hook(name: str, payload: dict, no_jq: bool = True) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     if no_jq:
@@ -51,9 +59,11 @@ def bash_payload(command: str) -> dict:
         ("attribution-guard", 'git commit -m "x\n\nCo-Authored-By: Claude <noreply@anthropic.com>"'),
     ],
 )
-def test_guard_blocks_without_jq(hook: str, command: str) -> None:
+def test_guard_blocks_without_jq(hook: str, command: str, block_log: Path) -> None:
     result = run_hook(hook, bash_payload(command))
     assert result.returncode == 2, result.stderr
+    if hook == "destructive-guard":
+        assert block_log.is_file()
 
 
 @pytest.mark.parametrize(

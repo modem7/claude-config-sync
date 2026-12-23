@@ -17,6 +17,7 @@
 # WHAT IT BLOCKS (exit 2):
 #   - rm -rf / rm -r on root, home, or parent paths (/, ~, .., /home, /etc)
 #   - git reset --hard
+#   - git checkout / git switch with --force, -f or --discard-changes
 #   - git clean -fd / git clean -fdx
 #   - chmod -R 777 on sensitive paths
 #   - find ... -delete on broad patterns
@@ -181,7 +182,19 @@ elif printf '%s' "$COMMAND" | grep -qiE 'Remove-Item.*-Recurse.*-Force|Remove-It
     echo "irreversibly. Target specific files instead." >&2
     exit 2
 fi
-if printf '%s' "$COMMAND" | grep -qE '(^|;|&&|\|\|)\s*git\s+(checkout|switch)\s+.*(--force\b|-f\b|--discard-changes\b)'; then
+# A force flag that belongs to a later command (git switch x && rm -f y) is not
+# a forced checkout. Allow that only for a plain command line: anything that can
+# hide a separator inside an argument stays blocked.
+force_flag_is_elsewhere() {
+    local quoted
+    if printf '%s' "$COMMAND" | grep -aqE '[\\`$({]|>\||\bxargs\b'; then return 1; fi
+    quoted=$(printf '%s' "$COMMAND" | grep -oE "\"[^\"]*\"|'[^']*'")
+    if printf '%s' "$quoted" | grep -qE '[;&|]'; then return 1; fi
+    ! printf '%s' "$COMMAND" | sed -E 's/[<>]&/>/g; s/&>/>/g' | tr ';&|' '\n\n\n' |
+        LC_ALL=C grep -aE '(checkout|switch|\bco\b)' | LC_ALL=C grep -aqE -e '(--force\b|-f\b|--discard-changes\b)'
+}
+
+if printf '%s' "$COMMAND" | grep -qE '(^|;|&&|\|\|)\s*git\s+(checkout|switch)\s+.*(--force\b|-f\b|--discard-changes\b)' && ! force_flag_is_elsewhere; then
     log_block "git checkout/switch --force"
     echo "BLOCKED: git checkout/switch with --force discards uncommitted changes." >&2
     echo "" >&2
