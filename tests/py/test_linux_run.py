@@ -108,6 +108,27 @@ def test_docker_verb_ends_the_session_when_the_job_fails(worker, monkeypatch, tm
     assert [c["words"][0] for c in calls(worker)][-1] == "end"
 
 
+def test_docker_verb_reuses_a_session_and_leaves_it_open(worker, monkeypatch, tmp_path, capfd):
+    run(capfd, "begin")
+    dest = tmp_path / "out"
+    assert run(capfd, "docker", "--id", SID, "--", "build", "-t", "app", ".")[0] == 0
+    monkeypatch.setenv("FAKE_EXEC_RC", "3")
+    assert run(capfd, "docker", "--id", SID, "--dest", str(dest), "--", "run", "--rm", "app")[0] == 3
+    assert [c["words"][0] for c in calls(worker)] == ["begin", "docker", "docker", "get"]
+    assert (worker / "work" / SID).is_dir()
+
+
+@pytest.mark.parametrize("opts,msg", [
+    (["--id", "../etc"], "bad session id"),
+    (["--id", ""], "bad session id"),
+    (["--id", SID, "--src", "."], "--src cannot be used with --id"),
+])
+def test_docker_verb_with_id_refuses_bad_options_before_ssh(worker, capfd, opts, msg):
+    code, _, err = run(capfd, "docker", *opts, "--", "images")
+    assert code == 2 and msg in err
+    assert calls(worker) == []
+
+
 def test_docker_verb_needs_arguments(worker, tmp_path, capfd):
     code, _, err = run(capfd, "docker", "--src", str(tmp_path))
     assert code == 2 and "needs arguments" in err

@@ -10,6 +10,9 @@ Five work verbs, one per call, plus `docker` and `doctor`; the worker keeps no C
   end ID                     remove the session's containers and workdir
   docker [--src D] [--dest D] -- ARGS
                              begin, put, `docker ARGS` on the worker, get, end
+  docker --id ID [--dest D] -- ARGS
+                             `docker ARGS` in a session you already `put` to;
+                             nothing is ended, so a built image stays until `end`
   doctor [--line [--json]]   check the setup and the worker's health
 
 The worker is an ssh alias (`--host` or LINUX_RUN_HOST) whose key is bound to a
@@ -487,11 +490,23 @@ def check_docker_args(argv: list[str]) -> list[str]:
 
 
 def run_docker(backend, args: argparse.Namespace) -> int:
-    """begin, put, docker, optional get, end: one throwaway docker run."""
+    """begin, put, docker, optional get, end: one throwaway docker run.
+
+    With --id the session belongs to the caller: only docker and the optional
+    get run, so what a build leaves is there for the next call.
+    """
     argv = check_docker_args(args.command)
+    if args.id is not None:
+        sid = check_id(args.id)
+        if args.src is not None:
+            raise Failure("--src cannot be used with --id; send files with `put`")
+        code = backend.docker(sid, argv, args.timeout)
+        if args.dest:
+            backend.get(sid, Path(args.dest), args.timeout)
+        return code
     sid = backend.begin()
     try:
-        backend.put(sid, check_image(args.image), Path(args.src).resolve(), args.timeout)
+        backend.put(sid, check_image(args.image), Path(args.src or ".").resolve(), args.timeout)
         code = backend.docker(sid, argv, args.timeout)
         if args.dest:
             backend.get(sid, Path(args.dest), args.timeout)
@@ -534,8 +549,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dest", required=True, help="local directory to extract into")
     s = sub.add_parser("end", help="remove the session")
     s.add_argument("id")
-    s = sub.add_parser("docker", help="run `docker ARGS` on the worker in a throwaway session")
-    s.add_argument("--src", default=".", help="directory to send (default .)")
+    s = sub.add_parser("docker", help="run `docker ARGS` on the worker")
+    s.add_argument("--id", help="use this session and leave it open (default: a throwaway one)")
+    s.add_argument("--src", help="directory to send (default .; not with --id)")
     s.add_argument("--dest", help="fetch the workdir here afterwards")
     s = sub.add_parser("doctor", help="check the setup and the worker's health")
     s.add_argument("--line", action="store_true",
