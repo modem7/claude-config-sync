@@ -61,6 +61,25 @@ Put options before the verb (except `--src`, `--dest` and `--id` of `docker`) (`
 
 `exec` exits with the command's exit code; ssh's own failure is also 255, so a 255 can be either. `get` has no size limit and `put` holds the archive in memory: keep projects and outputs small. Outside a git tree `put` sends every file except `.git` and warns. The workdir is `/work` in the container and is the only thing it can see.
 
+## Browser tests
+
+Browser or Playwright tests need `--image ghcr.io/modem7/tooling-linux-worker-browser`; without its libraries Chromium does not start (exit 127). Install the browser for the project's own Playwright version in the same job as the tests:
+
+```bash
+python3 $S --image ghcr.io/modem7/tooling-linux-worker-browser exec "$ID" -f browser-test.sh
+```
+
+```sh
+# browser-test.sh: put the project's Playwright version and test command here
+export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64
+uv run --no-project --python 3.12 --with 'playwright==1.55.0' sh -c 'playwright install chromium && python tests/browser.py'
+```
+
+- The override is for older releases (1.52 to 1.57 tested), which otherwise refuse to install on the image's Ubuntu 26.04 (`does not support chromium on ubuntu26.04-x64`).
+- `--python 3.12` is for older releases too: 1.48 does not install on the image's own Python 3.14.
+- Do not add `--with-deps`: it needs `apt-get`, which does not work in a job.
+- The image has no Node, so this covers Python Playwright only.
+
 ## Rules
 
 - Always run `end` when done, including after a failure. A crashed session is also removed by the worker's reaper after a number of hours, but do not rely on it.
