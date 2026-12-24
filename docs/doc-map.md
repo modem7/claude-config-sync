@@ -56,7 +56,7 @@ Which doc to update for each kind of change. Read it before opening a PR, then r
 | Change the weekly review job (`weekly-review/`) | `weekly-review/README.md` (flags, env vars, config keys, approval files and the payload version; `schedule/README.md` for scheduling), the `weekly-review/` rows in `docs/risks.md` when a model call, post or guard changes, and the tests under `weekly-review/tests/`. When what leaves the machine changes (prompt contents, comment contents), bump `PAYLOAD_VERSION` in `weekly-review/cli.py` and update the README's approval commands and "What leaves the machine". |
 | Change a test command, a CI check or the definition of done | `.claude/skills/verify/SKILL.md` the CI sentence and shellcheck list in `CLAUDE.md`, `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md`. |
 | Add, move or remove a doc | This map, and "Read first" in `CLAUDE.md` if Claude should read it. |
-| Pin or unpin a plugin marketplace (`ref` in `dot-claude/settings.json`, `customManagers` in `renovate.json`) | `renovate.json` `matchStrings`, the plugin list in both READMEs, `docs/risks.md` rows 76 and 78; `doctor.repin_marketplaces` if the source shape changes, and for that behaviour the runbook's "Moved marketplace pins", `USAGE` in `cli.py` and `CLAUDE.md`. |
+| Pin or unpin a plugin marketplace (`ref` in `dot-claude/settings.json`, `customManagers` in `renovate.json`) | a `customManagers` rule in `renovate.json` if Renovate is to move the pin, the plugin list in both READMEs, `docs/risks.md` row 78; `doctor.repin_marketplaces` if the source shape changes, and for that behaviour the runbook's "Moved marketplace pins", `USAGE` in `cli.py` and `CLAUDE.md`. |
 
 ## Twins that must stay in step
 

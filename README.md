@@ -906,7 +906,7 @@ Neither download is hash-checked. Both are skipped with a message, not an error,
 
 `dot-claude/settings.json` and `dot-agents/skills/` ship with one person's picks. Prune, replace or ignore them.
 
-- **Plugins:** `frontend-design`, `code-review`, `commit-commands`, `security-guidance`, `docker`, `superpowers`, `savvy-progress` (`claude-kit` is pinned to a commit that Renovate moves; needs Claude Code 2.1.324+), `reflect-mod` (needs Claude Code 2.1.286+; makes a small Haiku call on each eligible short prompt; comes from the `modem7/claude-reflect` fork, which saves global rules to `~/.claude/rules/learned-<host>.md`, synced but never published) and a few others.
+- **Plugins:** `frontend-design`, `code-review`, `commit-commands`, `security-guidance`, `docker`, `superpowers` and a few others.
 - **Skills:** `find-skills`, `usage-audit`, `diagram-rules`, `batch-run`, `cleanup` and `linux-run` (with a `doctor` check, and an opt-in SessionStart worker check when `LINUX_RUN_HOST` is set) as examples.
 - **Agents:** small subagents, each with a default model that the caller can change to suit the task. Haiku for mechanical checks (`search`, `audit`, `pr-shepherd`, `config-sync-checker`), Sonnet where judgement is needed (`ci-debugger`, `renovate-triage`, `docs-sync`, `research`, `script-writer`) and Opus for `code-reviewer` and `shell-reviewer`. Full reference in [`docs/agents.md`](docs/agents.md). Anything tied to your own setup belongs in a machine profile.
 

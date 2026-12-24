@@ -2,16 +2,5 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "github>modem7/renovate-config"
-  ],
-  "customManagers": [
-    {
-      "customType": "regex",
-      "description": "Move the pinned claude-kit marketplace commit; review the diff before merging",
-      "managerFilePatterns": ["/^dot-claude/settings\\.json$/"],
-      "matchStrings": ["\"repo\": \"(?<depName>JohnnyVizz/claude-kit)\",\\s+\"ref\": \"(?<currentDigest>[a-f0-9]{40})\""],
-      "currentValueTemplate": "main",
-      "packageNameTemplate": "https://github.com/{{{depName}}}",
-      "datasourceTemplate": "git-refs"
-    }
   ]
 }
