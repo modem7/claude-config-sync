@@ -485,3 +485,109 @@ def test_sensitive_target_of_a_recursive_delete_is_blocked(command: str, tmp_pat
 )
 def test_ordinary_cleanup_is_allowed(command: str, tmp_path: Path) -> None:
     assert run_guard(command, tmp_path / "blocked.log") == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf /root",
+        "rm -rf /root/",
+        "rm -rf /root/.ssh",
+        "rm -rf /opt",
+        "rm -r /opt/*",
+        "rm -rf /tmp/../opt",
+        "rm -rf $HOME",
+        'rm -rf "$HOME"',
+        "rm -rf ${HOME}",
+        'rm -rf "${HOME:?}"/*',
+        "rm -rf $HOME/*",
+        "rm -rf $HOME/Documents",
+        "rm -rf $HOME/dist/..",
+        "rm -rf build $HOME",
+        "rm -rf {dist,$HOME}",
+        "rm -rf $USERPROFILE",
+        'rm -rf "$USERPROFILE"',
+        "rm -rf ${USERPROFILE}",
+        "rm -rf /c/Users",
+        "rm -rf /d/users/",
+        "rm -rf /C/Users/x",
+        "rm -rf C:/Users",
+        "rm -rf c:/Users/x",
+        "rm -rf 'C:\\Users'",
+        'rm -rf "D:\\\\Users"',
+        "rm -rf C:\\\\Users",
+        "rm -rf 'C:\\Users\\x\\dist\\..'",
+        "rm -rf /c",
+        "rm -rf /c/*",
+        "rm -rf C:/",
+        "bash -c 'rm -rf /opt'",
+        "sudo rm -fr /root",
+        # $IFS as the separator.
+        "rm -rf${IFS}/root",
+        "rm${IFS}-rf${IFS}/etc",
+        "rm -rf$IFS$HOME",
+        "rm$IFS-rf$IFS/",
+        "rm$IFS$9-rf$IFS$9/etc",
+        "rm${IFS:0:1}-rf${IFS}..",
+        "rm -rf$IFS$IFS/opt",
+        # A letter straight after the braces or $9 is not part of the name.
+        "rm -rf${IFS}C:/Users",
+        "rm -rf${IFS}c:/",
+        "sudo${IFS}rm -rf /opt",
+        "rm -rf$IFS$9C:/Users",
+        # A safe name inside the expansion does not excuse the variable.
+        "rm -rf ${HOME:-/tmp/x}",
+        "rm -rf ${USERPROFILE:-/build/}",
+        "rm -rf ${HOME:-${X}/tmp/}",
+        # Braces around the name must not hide it from brace expansion.
+        "rm -rf {dist,${HOME}}",
+        "rm -rf {dist,${USERPROFILE}}",
+        # Globs that take the protected folder with them.
+        "rm -rf /c/*/",
+        "rm -rf C:/*/",
+        "rm -rf /c/U*",
+        "rm -rf /c/?*",
+        "rm -rf /c/[U]sers",
+        "rm -rf /roo?",
+        "rm -rf /op*",
+        "rm -rf /c/?sers",
+        "rm -rf D:/*sers",
+        "rm -rf ${HOME:-/tmp/a b}",
+        "rm -rf ${HOME:-/tmp/{a}/x}",
+        "rm -rf {dist,${HOME:-/tmp/a b}}",
+    ],
+)
+def test_recursive_delete_of_a_protected_root_is_blocked(command: str, tmp_path: Path) -> None:
+    log = tmp_path / "blocked.log"
+    assert run_guard(command, log) == 2
+    assert "BLOCKED: rm on " in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf $HOME/project/node_modules",
+        'rm -rf "${HOME}/.cache/pip"',
+        "rm -rf $USERPROFILE/project/dist",
+        "rm -rf /c/Users/x/project/build",
+        "rm -rf C:/Users/x/project/node_modules",
+        "rm -rf 'C:\\Users\\x\\project\\dist'",
+        "rm -rf /opt/app/dist",
+        "rm -rf /optimus-cache-dir/dist",
+        "rm -rf $HOMEDIR",
+        'rm -rf "$dir"/*',
+        "rm -rf ./opt ./root",
+        "rm -rf${IFS}dist",
+        'rm -rf "${HOME:?}/.cache/pip"',
+        "rm -rf {dist,${HOME}/project/build}",
+        "rm -rf /c/dev*/app/node_modules",
+        "rm -rf /opt/app*/dist",
+        "rm -rf D:/build-*",
+        "rm -rf /d/backup-2025*",
+        'rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/pip"',
+        'rm -f "$HOME"/.zcompdump',
+        "grep -rn 'rm -rf $HOME' docs",
+    ],
+)
+def test_cleanup_near_a_protected_root_is_allowed(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 0

@@ -16,6 +16,8 @@
 #
 # WHAT IT BLOCKS (exit 2):
 #   - rm -rf / rm -r on root, home, or parent paths (/, ~, .., /home, /etc)
+#   - recursive delete of /root, /opt, $HOME, $USERPROFILE, a drive root or the
+#     Windows Users folder (/c/Users, C:/Users), also with $IFS as the separator
 #   - git reset --hard
 #   - git checkout / git switch with --force, -f or --discard-changes
 #   - git clean -fd / git clean -fdx
@@ -165,7 +167,50 @@ sensitive_target_in_segments() {
     function rooted(path) {
         return path ~ /^\/($|[^a-z])/ || path ~ /^\/(home|etc|usr|var|mnt)/ || path ~ /^~($|\/)/ || path ~ /^\.\.\//
     }
+    # /root, /opt, the home variables, a drive root and the Windows Users folder.
+    function protected_root(path,    low) {
+        low = tolower(path)
+        return path ~ /^\/(root|opt)($|[^A-Za-z0-9_-])/ ||
+            path ~ /^[$][{]?(HOME|USERPROFILE)($|[^A-Za-z0-9_])/ ||
+            low ~ /^\/[a-z](\/\**)?$/ || low ~ /^\/[a-z]\/users($|[^a-z0-9_-])/ ||
+            low ~ /^[a-z]:(\/*\**$|\/*users($|[^a-z0-9_-]))/ ||
+            # A glob that can take the protected folder with it.
+            low ~ /^([a-z]:|\/[a-z]\/)\/*(u(s(e(rs?)?)?)?)?[*?[]/ || path ~ /^\/(r[o?]?[o?]?|o[p?]?)[*?[]/
+    }
+    # ${HOME:-x} is $HOME: a safe name or a brace inside it must not count.
+    function bare(path,    var) {
+        while (match(path, /[$][{][^{}]*[}]/)) {
+            var = substr(path, RSTART, RLENGTH) ~ /^[$][{](HOME|USERPROFILE)[^A-Za-z0-9_]/ ? "$HOME" : "$V"
+            path = substr(path, 1, RSTART - 1) var substr(path, RSTART + RLENGTH)
+        }
+        return path
+    }
+    # Its own check beside the rules in sensitive(), so it can only add blocks.
+    function protected_target(path,    real, tail) {
+        # The same cut in the middle of a word, as in {dist,${HOME:-a b}}.
+        if (match(path, /[$][{](HOME|USERPROFILE)[^A-Za-z0-9_}]/) && substr(path, RSTART) !~ /[}]/) return 1
+        gsub(/\\+/, "/", path)
+        gsub(/\/\/+/, "/", path)
+        while (sub(/\/\.\//, "/", path)) {}
+        real = landing(path)
+        if (!protected_root(path) && !protected_root(real)) return 0
+        if (path ~ /(^|\/)\.\.(\/\*?)?$/) return 1
+        # ${HOME:-a b} unquoted is cut at the space: with no clean end, no name excuses it.
+        if (path ~ /^[$][{](HOME|USERPROFILE)[^A-Za-z0-9_}]/ && path !~ /^[$][{][A-Z]+[^{}]*[}]/) return 1
+        tail = path
+        sub(/^.*\.\.\//, "", tail)
+        return !is_safe(tail)
+    }
+    # Where the path lands once each name/.. pair is taken out.
+    function landing(path) {
+        while (match(path, /[^\/]+\/\.\.\//)) {
+            if (substr(path, RSTART, RLENGTH) == "../../") break
+            path = substr(path, 1, RSTART - 1) substr(path, RSTART + RLENGTH)
+        }
+        return path
+    }
     function sensitive(path,    real, tail) {
+        if (protected_target(path)) return 1
         gsub(/\/\/+/, "/", path)
         while (sub(/\/\.\//, "/", path)) {}
         # ./../x is ../x. Only before a dot name: ./~ is a folder called ~.
@@ -179,12 +224,7 @@ sensitive_target_in_segments() {
         tail = path
         sub(/^.*\.\.\//, "", tail)
         if (path ~ /(^|\/)\.\.\/\.\.\// && !is_safe(tail)) return 1
-        # Where the path lands once each name/.. pair is taken out.
-        real = path
-        while (match(real, /[^\/]+\/\.\.\//)) {
-            if (substr(real, RSTART, RLENGTH) == "../../") break
-            real = substr(real, 1, RSTART - 1) substr(real, RSTART + RLENGTH)
-        }
+        real = landing(path)
         if (!rooted(path) && !rooted(real)) return 0
         return !is_safe(tail)
     }
@@ -222,7 +262,10 @@ sensitive_target_in_segments() {
         }
         # git rm --cached leaves the files on disk.
         if (!recursive || (git && cached && !strict)) next
-        for (i = 1; i <= count; i++) if (any_sensitive(target[i])) { found = 1; exit }
+        for (i = 1; i <= count; i++) {
+            short = bare(target[i])
+            if (any_sensitive(target[i]) || (short != target[i] && any_sensitive(short))) { found = 1; exit }
+        }
     }
     END { exit !found }'
 }
@@ -370,6 +413,19 @@ recursive_delete_of_sensitive_target() {
     return 1
 }
 
+# rm -rf${IFS}/root is three words to the shell. Prints the command with each
+# $IFS, and a $9 or $@ glued after it, as a space.
+split_on_ifs() {
+    printf '%s' "$1" |
+        LC_ALL=C sed -E ':a
+s/\$\{IFS([^A-Za-z0-9_}][^}]*)?\}(\$([0-9@*]|\{[0-9@*]\}))*/ /
+ta
+s/\$IFS(\$([0-9@*]|\{[0-9@*]\}))+/ /
+ta
+s/\$IFS([^A-Za-z0-9_]|$)/ \1/
+ta'
+}
+
 block_sensitive_delete() {
     log_block "rm on sensitive path"
     echo "BLOCKED: rm on sensitive path detected." >&2
@@ -440,6 +496,11 @@ if [[ -n "$DELETE_CMD" ]]; then
     (( SAFE == 0 )) && block_sensitive_delete
 fi
 if (( QUOTED_ONLY == 0 )) && recursive_delete_of_sensitive_target "$joined"; then
+    block_sensitive_delete
+fi
+# A second reading, so it can only block more.
+if (( QUOTED_ONLY == 0 )) && [[ "$joined" == *IFS* ]] &&
+    recursive_delete_of_sensitive_target "$(split_on_ifs "$joined")"; then
     block_sensitive_delete
 fi
 
