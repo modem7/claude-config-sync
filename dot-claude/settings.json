@@ -250,6 +250,7 @@
       }
     }
   },
+  "pluginConfigs": {},
   "theme": "dark",
   "switchModelsOnFlag": true,
   "remoteControlAtStartup": true,
