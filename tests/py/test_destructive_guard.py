@@ -338,3 +338,150 @@ def test_disguised_delete_is_blocked(command: str, tmp_path: Path) -> None:
 )
 def test_near_miss_of_a_disguised_delete_is_allowed(command: str, tmp_path: Path) -> None:
     assert run_guard(command, tmp_path / "blocked.log") == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Flags, extra operands, traversal, and a safe directory elsewhere on the line.
+        'rm -rf /home/x/dist/../.ssh',
+        'rm -Rf /etc/dist/../passwd',
+        'rm -rf node_modules/../?*',
+        'rm -rf "Old (x86)" ~',
+        'rm -rf "a & b" /home/x',
+        'rm -rf "#a#" /home/x',
+        'rm -rf `cat l` /home/x',
+        'rm -rf $((1+1)) /home/x',
+        'rm -rf $(cat l |\n head -1) /home/x',
+        'rm -rf $(echo $(cat l)) /home/x',
+        'rm -rf {dist,..}',
+        'rm -rf {dist,/etc}',
+        'rm -rf /tmp/../etc',
+        'rm -rf dist &>/dev/null /home/x',
+        "bash -c 'rm -Rf /etc' --cached",
+        'rm -Rf dist/../../x',
+        'rm -Rf /',
+        'rm --recursive --force /',
+        'rm -rf -- ..',
+        'rm -rf .. x',
+        'rm -rf ~ foo',
+        'rm -rf node_modules/..',
+        'rm -rf / 2>/tmp/err',
+        'rm -rf /; ls dist/',
+        'rm -rf /home/x dist',
+        'rm -rf /etc && ls node_modules/',
+        "'rm' --no-preserve-root -rf /",
+        'r\\m --no-preserve-root -rf /',
+        'rm / -rf',
+        'rm -r -v ~',
+        'rm -rf dist/../..',
+        'rm -Rf $(cat list) /',
+        "bash -c 'rm -Rf /' _",
+        "printf 'rm -Rf /\\n' | sh",
+        "$x'rm' -Rf /",
+        '# rm -rf dist\'s friends\nrm -rf "Old (x86)" /home/x',
+        'rm -rf <(true) /home/x',
+        'rm -rf {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}',
+        'rm -rf {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b} /',
+        'rm -Rf ../../dist/../x',
+        'rm -rf $(echo ")") /home/x',
+        'rm -rf $(echo "(") /home/x',
+        "rm -rf ./../src",
+        "rm -rf $'a\\' (b)' /home/x",
+        # An apostrophe in a heredoc or comment inside $(...).
+        "git commit -m \"$(cat <<'E'\ndon't do it\nE\n)\" && rm -rf \"Old (x86)\" /home/x",
+        "git commit -m \"$(cat <<'E'\ndon't do it\nE\n)\" && rm -rf $(cat l) /home/x",
+        "rm -rf dist $(cat l # don't\n) /home/x",
+        # $$ before a quote, and readings that end with something still open.
+        "rm -rf $$'a\\' \"Old (x86)\" /home/x",
+        "rm -rf $(echo \")\" # don't\n) /home/x",
+        "cat <<E\ndon't\nE\nrm -rf \"Old (x86)\" /home/x",
+        # Inside $(...), a # is a comment only where a word starts.
+        "rm -Rf $(echo a\\ #) /",
+        "rm -Rf $(echo a\\ #x) dist /etc",
+        "rm -Rf $(# :)\necho dist) /etc",
+        "rm -Rf $(true;(# ))\n)\necho dist) /home/x",
+        # Quoted separators when a heredoc or case upsets the reading.
+        "cat <<E\ndon't\nE\nrm -Rf \"a;b\" /etc",
+        "cat <<-'E'\n\tdon't\n\tE\nrm -Rf \"a #b\" /etc",
+        "cat <<E\n'\nE\nrm -Rf \"a;b\" /etc\ncat <<E\n'\nE",
+        "echo \"$(case a in a) echo '\"';; esac)\"\nrm -Rf \"a;b\" /etc",
+        # A quoted << or > must not weaken that reading.
+        "echo \"<<E\"\necho \"$(case a in a) echo '\"';; esac)\"\nrm -Rf \"a;b\" /etc",
+        "echo \"$(case a in a) echo '\"';; esac)\"\nrm -Rf \"a>b\" /etc",
+        # Nothing else on a whole line may switch that reading off.
+        "echo \"$(case a in a) echo '\"';; esac)\"\nrm -- \"x;y\"; rm -Rf \"a;b\" /etc",
+        "echo \"$(case a in a) echo '\"';; esac)\"\ngit log; rm -Rf \"a;b\" /etc; echo --cached",
+        "echo \"$(case a in a) echo '\"';; esac)\"\nrm -Rf \"a;b>\" /etc",
+        # A # inside ${...} is not a comment.
+        "rm -Rf $(echo ${v:- #}) /etc $(true\n)",
+    ],
+)
+def test_sensitive_target_of_a_recursive_delete_is_blocked(command: str, tmp_path: Path) -> None:
+    log = tmp_path / "blocked.log"
+    assert run_guard(command, log) == 2
+    # On Linux a target of / gets the mounted-filesystem message instead.
+    assert "BLOCKED: rm on " in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'rm -rf ../../node_modules',
+        'rm -rf ../../build',
+        'rm -rf "$ROOT/../../node_modules"',
+        'rm -rf ../dist/assets',
+        'rm -rf {dist,build}',
+        'rm -rf "${dir}"/{a,b}',
+        'rm -rf "Old (x86)" dist',
+        'git -C repo rm -r --cached .',
+        'rm -f "$1/$2"',
+        'rm -rf "$dir"/*',
+        'rm -rf ./dist',
+        'rm -rf node_modules dist build',
+        'rm -rf /home/x/proj/node_modules',
+        'rm -rf ../build',
+        'rm -rf "$SCRIPT_DIR/../build"',
+        'rm -rf ~/.cache/pip',
+        'git rm -r --cached .',
+        'rm -rf dist # not ..',
+        'rm -rf dist && cp -R / x',
+        'rm -rf dist; ls ..',
+        'rm -rf build 2>/dev/null; cd ..',
+        'find . -name x -exec rm -rf {} +',
+        'docker run --rm -v a:/b img ls -R /',
+        "grep -rn 'rm -Rf /' docs",
+        "git commit -m 'guard: block rm --recursive /'",
+        'rm -rf "$(mktemp -d)"',
+        'rm -rf ../../node_modules/foo',
+        'rm -rf ../../dist/assets',
+        'rm -rf "$ROOT/../../node_modules/.vite/deps"',
+        'rm -rf "$D"/../*.tmp',
+        'find . -name d -exec rm -rf {} \\; -o -path ../x -print',
+        'git.exe rm -r --cached .',
+        'rm -rf ../*/node_modules',
+        'rm -rf "$(echo ")")/build"',
+        "rm -rf ./node_modules/.cache",
+        # Cleanup and commit on one line, with a heredoc message.
+        "rm -rf dist && git add . && git commit -m \"$(cat <<'E'\ndon't do it\nE\n)\"",
+        "rm -rf dist && git add . && git commit -m \"$(cat <<'E'\nfix: guard (#358)\nE\n)\"",
+        "git commit -m \"$(cat <<'E'\ndon't do it\nE\n)\" && rm -rf \"$tmp\" && cd ..",
+        "cat > n.md <<'E'\ndon't\nE\nrm -rf dist && cd ..",
+        "rm -rf ./~",
+        "rm -rf './~/x'",
+        'rm -rf "$ROOT"/../*/dist',
+        "rm -rf " + " ".join(f"f{i}" for i in range(300)),
+        "git add . && rm -rf build && git commit -F - <<'EOF'\ndon't keep output\nEOF",
+        "rm -rf build; cd ..; cat <<EOF\nit's done\nEOF",
+        "rm -rf $(# old ones\ncat list) dist",
+        "echo $((16#ff)) ${#x}; rm -rf dist; ls ..",
+        "rm -rf build; x=$((1<<n)); cd ..",
+        # One reading loses its place on a quoted ( or # inside $(...).
+        "n=$(grep -c \"(\" f); rm -rf dist && cd ..",
+        "rm -rf dist && git add . && git commit -m \"$(printf 'fix (#358)')\"",
+        "v=$(awk -F'(' '{print $2}' f); rm -rf build; cp -r out .",
+        "rm -rf dist; x=\"$(gh issue list --search \"see #12\")\"; cd ..",
+    ],
+)
+def test_ordinary_cleanup_is_allowed(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 0

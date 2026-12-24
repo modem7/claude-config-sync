@@ -27,11 +27,13 @@
 #   - git reset --soft, git reset HEAD
 #   - rm -rf written inside quotes for a command that only reads or prints
 #   - All non-destructive commands
+#   The safe-directory exception applies to each target of a recursive delete:
+#   one sensitive target blocks the whole command.
 #
 # CONFIGURATION:
 #   CC_ALLOW_DESTRUCTIVE=1 — disable this guard (not recommended)
 #   CC_SAFE_DELETE_DIRS — colon-separated list of safe-to-delete dirs
-#     default: "node_modules:dist:build:.cache:__pycache__:coverage"
+#     default: "node_modules:dist:build:.cache:__pycache__:coverage:.next:.nuxt:tmp"
 #
 # NOTE: On Windows/WSL2, rm -rf can follow NTFS junctions (symlinks)
 # and delete far more than intended. This guard is especially critical
@@ -117,16 +119,20 @@ DELETE_RE="rm\s+(-[rf]+\s+)*($DELETE_TARGET)"
 #   - a quoted "rm" after an expansion or env -S: $1'rm', env -S'rm'
 #   - rm.exe, in any case
 # Prints the form that matched.
+#
+# An unset variable expands to nothing: $1r'm' and $x$y'rm' both run rm.
+# Only directly before rm, so that "$dir"/* keeps its target.
+strip_empty_expansions() {
+    printf '%s' "$1" |
+        LC_ALL=C sed -E 's/(\$([0-9@*#?!$-]|[A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})["'\''\\]*)*(\$[0-9@*#?!$-]["'\''\\]*|\$([A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})["'\''\\]+)([rR]["'\''\\]*[mM])/\5/g'
+}
 RM_WORD='[rR][mM](\.[eE][xX][eE])?'
 disguised_delete() {
     local kept text re form end quote="[\"']"
     end='\s*[]);&|<>`]|\s+(#|[0-9]+[<>])|\\+[nrtfv0-4x]'
     end="$quote*(~|\.\.?)\/?($end|$quote+(\s|[;&|)]|$))"
     re="(^|[^[:alnum:]_-]|-[[:alnum:]]*S)$RM_WORD$quote*\s+(-[rf]+\s+|--no-preserve-root\s+)*($DELETE_TARGET|$end)"
-    # An unset variable expands to nothing: $1r'm' and $x$y'rm' both run rm.
-    # Only directly before rm, so that "$dir"/* keeps its target.
-    kept=$(printf '%s' "$1" |
-        LC_ALL=C sed -E 's/(\$([0-9@*#?!$-]|[A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})["'\''\\]*)*(\$[0-9@*#?!$-]["'\''\\]*|\$([A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})["'\''\\]+)([rR]["'\''\\]*[mM])/\5/g')
+    kept=$(strip_empty_expansions "$1")
     text=${kept//[\"\']/}
     # Quotes kept for bash -c '..' _, backslashes kept for printf's \n, and
     # without either for r\m.
@@ -139,9 +145,251 @@ disguised_delete() {
     return 1
 }
 
+# The checks above read only the first target, know only -r and -f, and apply the
+# safe-directory exception to the whole line. This one reads every word after each
+# recursive delete and applies the exception to each target on its own. It runs
+# besides them, so it can only block more.
+# Reads one simple command per line. Exit 0 means a sensitive target was found.
+# With $1 set to 1, --cached and -- are not honoured.
+sensitive_target_in_segments() {
+    LC_ALL=C awk -v safe="$SAFE_DIRS" -v strict="${1:-0}" '
+    function is_safe(name,    i, n, dir) {
+        n = split(safe, dir, ":")
+        for (i = 1; i <= n; i++) {
+            sub(/^\//, "", dir[i])
+            sub(/\/$/, "", dir[i])
+            if (dir[i] != "" && index("/" name "/", "/" dir[i] "/")) return 1
+        }
+        return 0
+    }
+    function rooted(path) {
+        return path ~ /^\/($|[^a-z])/ || path ~ /^\/(home|etc|usr|var|mnt)/ || path ~ /^~($|\/)/ || path ~ /^\.\.\//
+    }
+    function sensitive(path,    real, tail) {
+        gsub(/\/\/+/, "/", path)
+        while (sub(/\/\.\//, "/", path)) {}
+        # ./../x is ../x. Only before a dot name: ./~ is a folder called ~.
+        while (path ~ /^\.\/\.\.?(\/|$)/) sub(/^\.\//, "", path)
+        # Ends at . or .. , or takes everything beside it with a glob straight
+        # after .. : no safe name excuses that.
+        if (path ~ /^\.(\/\*?)?$/ || path ~ /(^|\/)\.\.(\/\*?)?$/ ||
+            path ~ /(^|\/)\.\.\/\.?(\*|\?|\[[^]\/]*\])[*?]*(\/\*)*\/?$/)
+            return 1
+        # After a .. only what follows the last one can excuse the path.
+        tail = path
+        sub(/^.*\.\.\//, "", tail)
+        if (path ~ /(^|\/)\.\.\/\.\.\// && !is_safe(tail)) return 1
+        # Where the path lands once each name/.. pair is taken out.
+        real = path
+        while (match(real, /[^\/]+\/\.\.\//)) {
+            if (substr(real, RSTART, RLENGTH) == "../../") break
+            real = substr(real, 1, RSTART - 1) substr(real, RSTART + RLENGTH)
+        }
+        if (!rooted(path) && !rooted(real)) return 0
+        return !is_safe(tail)
+    }
+    # The shell makes one word per alternative of {a,b}.
+    # Braces multiply, so past a budget no real cleanup needs, call it sensitive.
+    function any_sensitive(path,    pre, post, alt, i, n) {
+        if (!match(path, /\{[^{}]*,[^{}]*\}/) || substr(path, RSTART - 1, 1) == "$")
+            return sensitive(path)
+        pre = substr(path, 1, RSTART - 1)
+        post = substr(path, RSTART + RLENGTH)
+        n = split(substr(path, RSTART + 1, RLENGTH - 2), alt, ",")
+        for (i = 1; i <= n; i++) if (--budget < 0 || any_sensitive(pre alt[i] post)) return 1
+        return 0
+    }
+    {
+        seen = 0; recursive = 0; options_done = 0; cached = 0; git = 0; count = 0
+        budget = 256
+        for (i = 1; i <= NF; i++) {
+            word = $i
+            if (!seen) {
+                sub(/^-[A-Za-z]*S/, "", word)
+                sub(/.*\//, "", word)
+                if (tolower(word) ~ /^git(\.exe)?$/) git = 1
+                if (tolower(word) ~ /^rm(\.exe)?$/) seen = 1
+                continue
+            }
+            if (word ~ /^#/) break
+            if (!strict && !options_done && word == "--") { options_done = 1; continue }
+            if (!options_done && word ~ /^-./) {
+                if (word ~ /^-[A-Za-z]*[rR]/ || word ~ /^--r/ || word == "--no-preserve-root") recursive = 1
+                if (word == "--cached") cached = 1
+                continue
+            }
+            target[++count] = word
+        }
+        # git rm --cached leaves the files on disk.
+        if (!recursive || (git && cached && !strict)) next
+        for (i = 1; i <= count; i++) if (any_sensitive(target[i])) { found = 1; exit }
+    }
+    END { exit !found }'
+}
+
+# The words as the shell would group them: a quoted string stays one word, and a
+# command substitution becomes X, so neither can hide the targets after it.
+# With $2 set to 1, quotes inside a substitution are read. An apostrophe in a
+# heredoc there never closes, so the caller checks both readings. With $3 set
+# to 1, a # there is never a comment: ${x:- #} is not one.
+shell_words() {
+    printf '%s' "$1" | LC_ALL=C awk -v single="'" -v aware="$2" -v literal="${3:-0}" '
+    { text = text $0 "\n" }
+    END {
+        length_of = length(text)
+        starts_word = 1
+        for (i = 1; i <= length_of; i++) {
+            c = substr(text, i, 1)
+            if (quote != single) {
+                word_start = at_start
+                at_start = 0
+                escaped = 0
+                if (c == "\\") { c = substr(text, ++i, 1); escaped = 1 }
+                # In $'\''..'\'' a backslash escapes, unlike in other single quotes.
+                if (quote == "ansi") {
+                    if (!escaped && c == single) { quote = ""; continue }
+                    if (c ~ /[[:space:]();&|<>#`]/) c = "_"
+                    printf "%s", c
+                    continue
+                }
+                if (!escaped && backtick) { if (c == "`") backtick = 0; continue }
+                # A quoted bracket does not open or close a substitution.
+                if (depth) {
+                    # A line continuation vanishes, so it changes no state.
+                    if (escaped && c == "\n") { at_start = word_start; continue }
+                    if (inner != "") { if (c == inner && (!escaped || inner == single)) inner = "" }
+                    else if (aware == 1 && !escaped && (c == "\"" || c == single)) inner = c
+                    # A # is a comment only where a word starts: not in a\ #, but in (#.
+                    else if (!escaped && c == "#" && word_start && !literal) {
+                        while (i < length_of && substr(text, i + 1, 1) != "\n") i++
+                    }
+                    else {
+                        if (!escaped && c == "(") depth++
+                        else if (!escaped && c == ")") depth--
+                        at_start = !escaped && c ~ /[[:space:];&|()<>]/
+                    }
+                    continue
+                }
+                # $$ is one word, so the quote after it is an ordinary one.
+                if (!escaped && c == "$" && substr(text, i + 1, 1) == "$") { printf "$$"; i++; starts_word = 0; continue }
+                if (!escaped && quote == "" && c == "$" && substr(text, i + 1, 1) == single) { quote = "ansi"; i++; continue }
+                if (!escaped && quote == "" && c == "#" && starts_word) {
+                    while (i < length_of && substr(text, i + 1, 1) != "\n") i++
+                    continue
+                }
+                starts_word = !escaped && quote == "" && c ~ /[[:space:];&|()]/
+                if (!escaped && c == "`") { backtick = 1; printf "X"; continue }
+                if (!escaped && substr(text, i + 1, 1) == "(" && (c == "$" || (quote == "" && (c == "<" || c == ">")))) {
+                    depth = 1; at_start = 1; i++; printf "X"; continue
+                }
+                if (!escaped && c == "\"") { quote = quote == c ? "" : c; continue }
+                if (!escaped && quote == "" && c == single) { quote = c; continue }
+                # A lone \; ends the command that find -exec runs.
+                if (escaped && c == ";" && substr(text, i - 2, 1) == " ") escaped = 0
+                if ((escaped || quote != "") && c ~ /[[:space:]();&|<>#`]/) c = "_"
+            } else {
+                if (c == single) { quote = ""; continue }
+                if (c ~ /[[:space:]();&|<>#`]/) c = "_"
+            }
+            printf "%s", c
+        }
+        # Something left open means the words above cannot be trusted.
+        exit (quote != "" || depth > 0 || backtick > 0)
+    }'
+}
+
+# A heredoc body is data: an apostrophe or bracket in it must not change how the
+# lines around it are read. Only an extra reading, so a wrong guess hides nothing.
+without_heredoc_bodies() {
+    printf '%s\n' "$1" | LC_ALL=C awk -v single="'" '
+    {
+        line = $0
+        sub(/\r$/, "", line)
+        if (first < last) {
+            if (dash[first + 1]) sub(/^\t+/, "", line)
+            if (line == end[first + 1]) first++
+            next
+        }
+        print
+        gsub(/<<</, " ", line)
+        while (match(line, /<<-?[[:blank:]]*[^[:space:];&|<>()0-9=-][^[:space:];&|<>()]*/)) {
+            word = substr(line, RSTART + 2, RLENGTH - 2)
+            line = substr(line, RSTART + RLENGTH)
+            tabs = sub(/^-/, "", word)
+            sub(/^[[:blank:]]+/, "", word)
+            gsub(/["\\]/, "", word)
+            gsub(single, "", word)
+            end[++last] = word
+            dash[last] = tabs
+        }
+    }
+    # A terminator never seen: the << was probably not a heredoc.
+    END { exit first < last }'
+}
+
+drop_redirects() {
+    LC_ALL=C sed -E 's/&?[0-9]*[<>]+[&|]?[[:blank:]]*[^][:blank:];&|()<>`]*/ /g'
+}
+
+recursive_delete_of_sensitive_target() {
+    local text bare form quoted unquoted body open=0 lost=0 q=0 u=0 trusted=1
+    local body_quoted="" body_unquoted="" flat="" joined="" literal
+    # Most commands name no delete at all: spare them the processes below.
+    [[ "$1" =~ [rR][\"\'\\]*[mM] ]] || return 1
+    text=$(strip_empty_expansions "$1")
+    quoted=$(shell_words "$text" 1) || q=1
+    unquoted=$(shell_words "$text" 0) || u=1
+    open=$((q | u))
+    # Lost only when both readings fail: a quoted ( or # inside $(...) upsets one.
+    lost=$((q & u))
+    literal=$(shell_words "$text" 1 1) || true
+    if [[ "$text" == *'<<'* ]]; then
+        body=$(without_heredoc_bodies "$text") || trusted=0
+        q=0 u=0
+        body_quoted=$(shell_words "$body" 1) || q=1
+        body_unquoted=$(shell_words "$body" 0) || u=1
+        (( trusted )) && lost=$((q & u))
+    fi
+    text=${text//[\"\']/}
+    bare=${text//\\/}
+    # When a reading ran off the end, fail closed: read on past brackets to the
+    # end of each command.
+    (( open )) && flat=$(printf '%s' "$bare" | LC_ALL=C tr '()<>`' '     ')
+    # Both still lost without the heredoc bodies: a ; & | or # may be quoted, so also
+    # read each whole line as one command.
+    (( lost )) && joined=$(printf '%s' "$bare" | LC_ALL=C tr '();&|<>`#' '         ')
+    # The last form turns the escapes printf reads as line ends into line ends.
+    for form in "$quoted" "$unquoted" "$body_quoted" "$body_unquoted" "$literal" "$flat" "$text" "$bare" \
+        "$(printf '%s' "$text" | LC_ALL=C sed -E 's/\\+(n|r|012|x0[aA])/\n/g')"; do
+        printf '%s\n' "$form" |
+            drop_redirects |
+            LC_ALL=C tr ';&|()<>`' '\n\n\n\n\n\n\n\n' |
+            sensitive_target_in_segments && return 0
+    done
+    [[ -n "$joined" ]] && printf '%s\n' "$joined" | sensitive_target_in_segments 1 && return 0
+    return 1
+}
+
+block_sensitive_delete() {
+    log_block "rm on sensitive path"
+    echo "BLOCKED: rm on sensitive path detected." >&2
+    echo "" >&2
+    echo "Command: $COMMAND" >&2
+    echo "" >&2
+    echo "This command targets a sensitive directory that could cause" >&2
+    echo "irreversible data loss. On WSL2, rm -rf can follow NTFS" >&2
+    echo "junctions and delete far beyond the target directory." >&2
+    echo "" >&2
+    echo "If you need to delete a specific subdirectory, target it directly:" >&2
+    echo "  rm -rf ./specific-folder" >&2
+    exit 2
+}
+
 DELETE_CMD=""
 DISGUISED=0
+QUOTED_ONLY=1
 if ! delete_is_only_quoted_text; then
+    QUOTED_ONLY=0
     continuation=$'\\\n'
     # Quoted, so the backslash is literal and not a pattern escape.
     # jq on Windows returns CRLF, so drop CR before looking for continuations.
@@ -189,20 +437,10 @@ if [[ -n "$DELETE_CMD" ]]; then
         fi
     fi
 
-    if (( SAFE == 0 )); then
-        log_block "rm on sensitive path"
-        echo "BLOCKED: rm on sensitive path detected." >&2
-        echo "" >&2
-        echo "Command: $COMMAND" >&2
-        echo "" >&2
-        echo "This command targets a sensitive directory that could cause" >&2
-        echo "irreversible data loss. On WSL2, rm -rf can follow NTFS" >&2
-        echo "junctions and delete far beyond the target directory." >&2
-        echo "" >&2
-        echo "If you need to delete a specific subdirectory, target it directly:" >&2
-        echo "  rm -rf ./specific-folder" >&2
-        exit 2
-    fi
+    (( SAFE == 0 )) && block_sensitive_delete
+fi
+if (( QUOTED_ONLY == 0 )) && recursive_delete_of_sensitive_target "$joined"; then
+    block_sensitive_delete
 fi
 
 # --- Check 2: git reset --hard ---
