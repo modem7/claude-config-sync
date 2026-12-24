@@ -25,7 +25,7 @@
 # WHAT IT ALLOWS (exit 0):
 #   - rm -rf on specific project subdirectories (node_modules, dist, build)
 #   - git reset --soft, git reset HEAD
-#   - rm -rf written inside quotes for grep, echo or git commit
+#   - rm -rf written inside quotes for a command that only reads or prints
 #   - All non-destructive commands
 #
 # CONFIGURATION:
@@ -72,19 +72,33 @@ fi
 # never runs. Allow that only when every command on the line just reads or prints
 # its arguments, and nothing is left that could hide or execute one.
 delete_is_only_quoted_text() {
-    local bare segment
+    local bare segment plain
+    # A quoted string becomes %, which cannot continue a variable name, so $'..'
+    # stays visible. Inside double quotes a $ is literal before | ) or the quote.
     bare=$(printf '%s' "$COMMAND" |
-        LC_ALL=C sed -z -E "s/'[^']*'|\"([^\"\$\`\\\\]|\\\\[^\`])*\"/Q/g") || return 1
+        LC_ALL=C sed -z -E "s/'[^']*'|\"([^\"\$\`\\\\]|\\\\[^\`]|\\\$[|)])*\\\$?\"/%/g") || return 1
     bare=$(printf '%s' "$bare" |
         LC_ALL=C sed -E 's@(2>&1|2?>/dev/null)([[:blank:];&|]|$)@ \2@g') || return 1
     [[ -n "$bare" ]] || return 1
-    printf '%s' "$bare" | LC_ALL=C grep -aqE '[][\\`$(){}<>#!"'\'']|\brm\b'
+    # Only the $rev:path form of a variable: elsewhere it could build an option.
+    printf '%s' "$bare" | LC_ALL=C sed -E 's/(^|[[:blank:]])\$[A-Za-z][A-Za-z0-9_]*:/\1V:/g' |
+        LC_ALL=C grep -aqE '[][\\`$(){}<>#!"'\'']|\brm\b'
     # Only "no match" (1) continues: a match or a grep failure both block.
     (( $? == 1 )) || return 1
+    # git log, show and diff can write their output, quoted text included, to a
+    # file (--output, or a prefix of it).
+    plain=${COMMAND//$'\r'/}
+    plain=${plain//$'\\\n'/}
+    plain=${plain//[\"\'\\]/}
+    [[ "$plain" =~ git[[:space:]]+(log|show|diff) && "$plain" == *--ou* ]] && return 1
     # printf is not a reader: printf -v can run code and overwrite variables.
     while IFS= read -r segment; do
         [[ "$segment" =~ ^[[:space:]]*$ ]] && continue
-        [[ "$segment" =~ ^[[:space:]]*(grep|egrep|fgrep|echo|head|tail|wc|git[[:space:]]+commit)([[:space:]]|$) ]] || return 1
+        # An unquoted glob can expand to --output=<file>.
+        [[ "$segment" =~ git[[:space:]]+(log|show|diff).*[*?] ]] && return 1
+        # A one-letter variable set to a plain word cannot redirect any program.
+        [[ "$segment" =~ ^[[:space:]]*[A-Za-z]=[A-Za-z0-9][A-Za-z0-9._]*[[:space:]]*$ ]] && continue
+        [[ "$segment" =~ ^[[:space:]]*(cd|ls|cut|grep|egrep|fgrep|echo|head|tail|wc|git[[:space:]]+(commit|diff|log|show|status))([[:space:]]|$) ]] || return 1
     done <<< "${bare//[;&|]/$'\n'}" || return 1
     return 0
 }

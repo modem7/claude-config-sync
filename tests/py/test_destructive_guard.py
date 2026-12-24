@@ -173,3 +173,86 @@ def test_quoted_delete_of_a_sensitive_path_is_blocked(command: str, tmp_path: Pa
 )
 def test_quoted_delete_of_a_safe_path_is_allowed(command: str, tmp_path: Path) -> None:
     assert run_guard(command, tmp_path / "blocked.log") == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # claude-config#353: a read-only chain with delete text in a pattern.
+        'cd /c/x/cv; R=3580c66; git show $R:web/test.py | grep -nE "def |status" | head -120; '
+        'grep -n "" /c/x/blocked.log | grep -vE "path \\| cmd: rm -rf /$" | tail -15 | cut -c1-200',
+        "git log --oneline -5; git status; grep 'rm -rf /' f",
+        'git diff HEAD | grep -E "(rm -rf /$|x)"',
+        # A folder name ending in the delete command, then a parent path, in a
+        # line that only reads.
+        "cd /c/x/cv && git show --stat 5cccd62 | head -30; git show 5cccd62 -- 'web/*.css' | head; "
+        "ls ../state/web-form ../state/web-form/plans; grep -n -i -E 'warn|page' ../state/web-form/design.md",
+        "ls web-form ../project-state",
+        "ls ../a/web-form ..",
+        "cd x && grep -rn platform ../src",
+        "git commit -m 'explain rm -rf / and --output'",
+        "grep -rn 'rm -rf /' *.md",
+    ],
+)
+def test_read_only_command_is_allowed(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf ..",
+        "rm -rf ../",
+        "$1rm -rf /home/x",
+        "env -Srm -rf /home/x",
+        "grm -rf ../x",
+        "safe_rm -rf ~/",
+        "rm -rf web-form /",
+        "printf 'a\\nrm -rf web-form /' | sh",
+        "echo -e 'a\\0012rm -rf platform ../y' | sh",
+        "$1rm -rf web-form /",
+        "env -Srm -rf web-form /",
+        "rm -rf web-form ~/",
+        "r\\m -rf platform ../y",
+        "find platform ../y -delete",
+        "echo x; git log -1 $_:x --format='format:rm -rf /'",
+        "git-rm -rf ../x",
+        "git log -1 --o?tput=run.sh --format='format:rm -rf /'",
+        "git log --format='format:rm -rf /' *",
+        "printf '%srm -rf ../x' '' | sh",
+        "sed '1erm -rf ../x' f",
+        "printf 'a\\u000arm -rf ../x' | sh",
+        "echo -e 'a\\0012rm -rf ../x' | sh",
+        "R=output; git log --$R=run.sh --format='format:rm -rf /'",
+        "git log --o$Z --format='format:rm -rf /'",
+        "git show $R --format='format:rm -rf /'",
+        "git log --$R:x --format='format:rm -rf /'",
+        "/bin/rm -rf /",
+        "sudo /bin/rm -rf /etc",
+        "\\rm -rf ..",
+        "ls web-form; rm -rf ../x",
+        "true;rm -rf ..",
+        "printf 'a\\nrm -rf ../x' | sh",
+        "printf 'a\\x0arm -rf ../x' | sh",
+        "printf 'a\\012rm -rf ../x' | sh",
+        # The new readers must not carry quoted text to somewhere it can run.
+        "git show --output=run.sh --format='format:rm -rf /'; echo done",
+        "git log '--output=run.sh' --format='format:rm -rf /'",
+        "git log --outp=run.sh --format='format:rm -rf /'",
+        "git diff \"--o\\\nutput=run.sh\" 'rm -rf /'",
+        "GIT_PAGER='rm -rf /'; git log",
+        "GIT_EXTERNAL_DIFF=x; echo 'rm -rf /'",
+        "R='rm -rf /'; echo $R",
+        "R=x $R 'rm -rf /'",
+        "$R 'rm -rf /'",
+        "cd x; $R 'rm -rf /'",
+        "echo $'\\''; rm -rf /; echo \\''",
+        "echo \"rm -rf / $$\"",
+        "echo \"$(rm -rf /)$\"",
+        "echo \"$[1] rm -rf /\"",
+        "cd x && sh -c 'rm -rf /'",
+        "cut -c1 f | sh -c 'rm -rf /'",
+    ],
+)
+def test_real_delete_stays_blocked(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 2
