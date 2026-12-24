@@ -256,3 +256,85 @@ def test_read_only_command_is_allowed(command: str, tmp_path: Path) -> None:
 )
 def test_real_delete_stays_blocked(command: str, tmp_path: Path) -> None:
     assert run_guard(command, tmp_path / "blocked.log") == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # claude-config#358: the target ends at shell syntax, not a space.
+        "(rm -rf ..)",
+        "(rm -rf ~)",
+        "(cd x; rm -rf .)",
+        "rm -rf ..; echo ok",
+        "{ rm -rf ..;}",
+        "echo $(rm -rf ..)",
+        "echo `rm -rf ..`",
+        "rm -rf .. && echo ok",
+        "rm -rf ..|cat",
+        "rm -rf .. 2>/dev/null",
+        "rm -rf .. >log",
+        "rm -rf .. # tidy",
+        "echo 'rm -rf ..' | sh",
+        "printf 'rm -rf ..\\n' | sh",
+        # claude-config#358: the text "rm " does not appear as written.
+        "env -S'rm' -rf /",
+        "env -iS'rm' -rf ..",
+        "$1'rm' -rf /",
+        '"$1"\'rm\' -rf /',
+        "${x}''rm -rf /",
+        "rm.exe -rf /",
+        "rm.exe -rf ..",
+        "/usr/bin/rm.exe -rf ~/",
+        "rm.EXE -rf /",
+        "rM.exe -rf ..",
+        "rm.exe --no-preserve-root -rf /",
+        "$1$2'rm' -rf /",
+        "$x$y'rm' -rf ..",
+        "$1r'm' -rf /",
+        "$1r\\m -rf /",
+        'printf "rm -rf ..\\\\n" | sh',
+        "printf 'rm -rf ..\\012' | sh",
+        "printf 'rm -rf ..\\x0a' | sh",
+        "printf 'rm -rf ..\\t' | sh",
+        "printf 'rm -rf ..\\necho done' | sh",
+        "echo 'rm -rf ..' $x | sh",
+        "bash -c 'rm -rf ..' _",
+        'bash -c \'rm -rf ".."\' _',
+        "bash -c \"rm -rf '..'\" _",
+        'bash -c \'"rm" -rf ..\' _',
+        "printf 'rm -rf ..\\40' | sh",
+        "$x$1r'm' -rf /",
+        "rm -rf .. 2>/tmp/err",
+        "rm -rf ..; ls dist/",
+        "'rm' --no-preserve-root -rf /",
+        "env -S'rm' --no-preserve-root -rf /",
+    ],
+)
+def test_disguised_delete_is_blocked(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -rn '(rm -rf ..)' docs",
+        "git commit -m 'guard: block (rm -rf ..) and rm.exe -rf /'",
+        "rm.exe -rf node_modules",
+        "(rm -rf dist)",
+        "rm -f ..bak; echo ok",
+        "rm -f .env; echo ok",
+        'rm -f "$1/.env"',
+        'rm -f "$1/$2"',
+        "rm -rf $1/*",
+        'rm -rf "$dir"/*',
+        'rm -rf "${dir}"/*.log',
+        'rm -f "$HOME"/.zcompdump',
+        'rm -f ".env"',
+        "echo $firm .; ls",
+        "rm -f .'env'",
+        'rm -f ."env"; echo ok',
+        "(cd x && confirm .)",
+    ],
+)
+def test_near_miss_of_a_disguised_delete_is_allowed(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 0

@@ -63,7 +63,7 @@ log_block() {
 SAFE_DIRS="${CC_SAFE_DELETE_DIRS:-node_modules:dist:build:.cache:__pycache__:coverage:.next:.nuxt:tmp}"
 
 # --- Check 0: --no-preserve-root ---
-if printf '%s' "$COMMAND" | grep -qE "rm\\s.*\\-\\-no-preserve-root"; then
+if printf '%s' "$COMMAND" | grep -qE "[rR][mM](\\.[eE][xX][eE])?\\s.*\\-\\-no-preserve-root"; then
     echo "BLOCKED: --no-preserve-root detected." >&2
     exit 2
 fi
@@ -108,25 +108,62 @@ delete_is_only_quoted_text() {
 # /home/x. Check the command as written first, then without them, so this can
 # only block more than the raw check. The second pass needs rm to start a word,
 # or "confirm" . would read as confirm .
-DELETE_RE='rm\s+(-[rf]+\s+)*(\/$|\/\s|\/[^a-z]|\/home|\/etc|\/usr|\/var|\/mnt|~\/|~\s*$|\.\.\/|\.\.\s*$|\.\s*$|\.\/\s*$)'
+DELETE_TARGET='\/$|\/\s|\/[^a-z]|\/home|\/etc|\/usr|\/var|\/mnt|~\/|~\s*$|\.\.\/|\.\.\s*$|\.\s*$|\.\/\s*$'
+DELETE_RE="rm\s+(-[rf]+\s+)*($DELETE_TARGET)"
+
+# Spellings the two checks below miss (#358), checked only after them, so this
+# can only block more:
+#   - the target ends at shell syntax: (rm -rf ..), ..; or .. 2>/dev/null
+#   - a quoted "rm" after an expansion or env -S: $1'rm', env -S'rm'
+#   - rm.exe, in any case
+# Prints the form that matched.
+RM_WORD='[rR][mM](\.[eE][xX][eE])?'
+disguised_delete() {
+    local kept text re form end quote="[\"']"
+    end='\s*[]);&|<>`]|\s+(#|[0-9]+[<>])|\\+[nrtfv0-4x]'
+    end="$quote*(~|\.\.?)\/?($end|$quote+(\s|[;&|)]|$))"
+    re="(^|[^[:alnum:]_-]|-[[:alnum:]]*S)$RM_WORD$quote*\s+(-[rf]+\s+|--no-preserve-root\s+)*($DELETE_TARGET|$end)"
+    # An unset variable expands to nothing: $1r'm' and $x$y'rm' both run rm.
+    # Only directly before rm, so that "$dir"/* keeps its target.
+    kept=$(printf '%s' "$1" |
+        LC_ALL=C sed -E 's/(\$([0-9@*#?!$-]|[A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})["'\''\\]*)*(\$[0-9@*#?!$-]["'\''\\]*|\$([A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})["'\''\\]+)([rR]["'\''\\]*[mM])/\5/g')
+    text=${kept//[\"\']/}
+    # Quotes kept for bash -c '..' _, backslashes kept for printf's \n, and
+    # without either for r\m.
+    for form in "$kept" "$text" "${text//\\/}"; do
+        if printf '%s' "$form" | LC_ALL=C grep -aqE "$re"; then
+            printf '%s' "$form"
+            return 0
+        fi
+    done
+    return 1
+}
+
 DELETE_CMD=""
+DISGUISED=0
 if ! delete_is_only_quoted_text; then
     continuation=$'\\\n'
     # Quoted, so the backslash is literal and not a pattern escape.
     # jq on Windows returns CRLF, so drop CR before looking for continuations.
     stripped=${COMMAND//$'\r'/}
     stripped=${stripped//"$continuation"/}
+    joined=$stripped
     stripped=${stripped//[\"\'\\]/}
     if printf '%s' "$COMMAND" | grep -qE "$DELETE_RE"; then
         DELETE_CMD=$COMMAND
     elif printf '%s' "$stripped" | grep -qE "(^|[^[:alnum:]_-])$DELETE_RE"; then
         DELETE_CMD=$stripped
+    else
+        DELETE_CMD=$(disguised_delete "$joined") && DISGUISED=1
     fi
 fi
 if [[ -n "$DELETE_CMD" ]]; then
     # Exception: safe directories
     SAFE=0
+    # The exception matches anywhere on the line, so a disguised delete of ..
+    # would pass with 2>/tmp/err after it: those never get it.
     IFS=':' read -ra DIRS <<< "$SAFE_DIRS"
+    (( DISGUISED )) && DIRS=()
     for dir in "${DIRS[@]}"; do
         if printf '%s' "$DELETE_CMD" | grep -qE "rm\s+.*${dir}\s*$|rm\s+.*${dir}/"; then
             SAFE=1
