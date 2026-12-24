@@ -267,9 +267,26 @@ def test_syntax_check_does_not_run_the_projects_tsc(tmp_path: Path, on_path: str
 def test_syntax_check_uses_a_tsc_installed_on_path(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()
-    fake_tool(tmp_path / "tools", "tsc", "exit 2")
+    fake_tool(tmp_path / "tools", "tsc", 'echo "$*"\nexit 2')
     result = run_ts_check(project, [str(tmp_path / "tools")])
     assert "SYNTAX ERROR (TypeScript)" in result.stderr
+    assert "--ignoreConfig" not in result.stdout
+
+
+@pytest.mark.parametrize(("status", "reported"), [(0, False), (2, True)])
+def test_syntax_check_retries_tsc_6_beside_a_tsconfig(tmp_path: Path, status: int, reported: bool) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "tsconfig.json").write_text("{}\n", encoding="utf-8")
+    fake_tool(
+        tmp_path / "tools",
+        "tsc",
+        f'case "$*" in *"--ignoreConfig --types * "*) echo retried; exit {status};; esac\n'
+        'echo "error TS5112: tsconfig.json is present but will not be loaded"\nexit 1',
+    )
+    result = run_ts_check(project, [str(tmp_path / "tools")])
+    assert ("SYNTAX ERROR (TypeScript)" in result.stderr) is reported
+    assert result.stdout == "retried\n"
 
 
 @pytest.mark.parametrize("folder", ["node_modules/.bin", "Node_Modules/.bin", "bin", "relative", "empty"])

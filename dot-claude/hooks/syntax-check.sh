@@ -142,9 +142,19 @@ with open(sys.argv[1], \"rb\") as f:
         # one in its node_modules, which is the project's own code.
         SAFE=$(safe_path)
         if TSC=$(PATH="$SAFE" command -v tsc); then
-            if PATH="$SAFE" "$TSC" --noEmit "$FILE_PATH" 2>&1; then
-                :
-            else
+            rc=0
+            out=$(PATH="$SAFE" "$TSC" --noEmit "$FILE_PATH" 2>&1) || rc=$?
+            # TypeScript 6 refuses a named file beside a tsconfig.json (TS5112).
+            # Older releases do not know --ignoreConfig, so pass it only then. 6 also
+            # loads no @types unless asked, which would flag valid Node code.
+            if [[ "$out" == *"error TS5112:"* ]]; then
+                rc=0
+                out=$(PATH="$SAFE" "$TSC" --noEmit --ignoreConfig --types '*' "$FILE_PATH" 2>&1) || rc=$?
+            fi
+            if [[ -n "$out" ]]; then
+                printf '%s\n' "$out"
+            fi
+            if ((rc != 0)); then
                 echo "SYNTAX ERROR (TypeScript) [experimental]: $FILE_PATH" >&2
             fi
         fi
