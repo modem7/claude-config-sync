@@ -21,7 +21,8 @@ DefaultRepo is a plain repo, not a GitHub template, so copy files rather than us
    - `README.md`: replace with real docs (what it is, install, usage). Remove the DefaultRepo-only sections (line endings, "things to update").
    - `LICENSE`: file name is `LICENSE` (not `LICENCE.txt`, which only the older 2021 Docker repos use), MIT, text `Copyright (c) <current year> modem7`. DefaultRepo's copy carries an old year, so always update it.
    - `renovate.json`: leave as `extends github>modem7/renovate-config`; add `:docker`, `:automergePatch` or `:automergeDigest` presets only where the stack needs them.
-   - `.github/CODEOWNERS`, `autoassign.yml`, issue and PR templates: keep as is. `FUNDING.yml` is inherited from `modem7/.github`, so do not copy one.
+   - `.github/CODEOWNERS`, `autoassign.yml`, issue and PR templates: keep as is, except the security report link below. `FUNDING.yml` is inherited from `modem7/.github`, so do not copy one.
+   - `.github/ISSUE_TEMPLATE/config.yml`: the copied `security/advisories/new` URL points at DefaultRepo. Point it at the new repo: `sed -i 's#modem7/DefaultRepo/security/#modem7/NAME/security/#' ~/project/NAME/.github/ISSUE_TEMPLATE/config.yml`.
 6. **Add what the baseline lacks:**
    - `.desloppify/` in `.gitignore`, if the copied one lacks it. Every GitHub repo gets it; ssc (subseacraft) repos are never on GitHub, so there is no exception to check for.
    - Ask whether to add `CLAUDE.md` / `AGENTS.md`. Only claude-config and claude-config-sync are "AI safe" by default; others get one only if the user wants it.
@@ -38,6 +39,7 @@ DefaultRepo is a plain repo, not a GitHub template, so copy files rather than us
 8. **Verify** once the user has pushed (`git -C ~/project/NAME ls-remote --heads origin` lists `master`), and report each result:
    - `gh api repos/modem7/NAME --jq '{default_branch,private,delete_branch_on_merge}'`
    - Settings app applied: description and topics match `.github/settings.yml`, and labels match those in `modem7/.github`.
+   - `grep security/advisories .github/ISSUE_TEMPLATE/config.yml` shows `modem7/NAME`, not DefaultRepo.
    - `git ls-files | git check-attr -a --stdin | grep "text eol=lf"` finds no unmatched files.
    - Renovate onboarding or the Dependency Dashboard appears (can lag; say so if not yet there).
 
