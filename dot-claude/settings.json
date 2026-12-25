@@ -225,12 +225,6 @@
         "repo": "crowdsecurity/crowdsec-skill"
       }
     },
-    "karpathy-skills": {
-      "source": {
-        "source": "github",
-        "repo": "forrestchang/andrej-karpathy-skills"
-      }
-    },
     "i-have-adhd": {
       "source": {
         "source": "github",
