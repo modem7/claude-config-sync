@@ -26,6 +26,9 @@
 #
 # WHAT IT ALLOWS (exit 0):
 #   - rm -rf on specific project subdirectories (node_modules, dist, build)
+#   - deleting a literal path below the session scratchpad
+#     (.../Temp/claude/<...>/scratchpad/<name>), when every other command on the
+#     line only reads or makes folders
 #   - git reset --soft, git reset HEAD
 #   - rm -rf written inside quotes for a command that only reads or prints
 #   - All non-destructive commands
@@ -67,7 +70,7 @@ log_block() {
 SAFE_DIRS="${CC_SAFE_DELETE_DIRS:-node_modules:dist:build:.cache:__pycache__:coverage:.next:.nuxt:tmp}"
 
 # --- Check 0: --no-preserve-root ---
-if printf '%s' "$COMMAND" | grep -qE "[rR][mM](\\.[eE][xX][eE])?\\s.*\\-\\-no-preserve-root"; then
+if printf '%s' "$COMMAND" | grep -qE "[rR][mM](\\.[eE][xX][eE])?\\s.*--no-preserve-root"; then
     echo "BLOCKED: --no-preserve-root detected." >&2
     exit 2
 fi
@@ -112,7 +115,7 @@ delete_is_only_quoted_text() {
 # /home/x. Check the command as written first, then without them, so this can
 # only block more than the raw check. The second pass needs rm to start a word,
 # or "confirm" . would read as confirm .
-DELETE_TARGET='\/$|\/\s|\/[^a-z]|\/home|\/etc|\/usr|\/var|\/mnt|~\/|~\s*$|\.\.\/|\.\.\s*$|\.\s*$|\.\/\s*$'
+DELETE_TARGET='/$|/\s|/[^a-z]|/home|/etc|/usr|/var|/mnt|~/|~\s*$|\.\./|\.\.\s*$|\.\s*$|\./\s*$'
 DELETE_RE="rm\s+(-[rf]+\s+)*($DELETE_TARGET)"
 
 # Spellings the two checks below miss (#358), checked only after them, so this
@@ -132,7 +135,7 @@ RM_WORD='[rR][mM](\.[eE][xX][eE])?'
 disguised_delete() {
     local kept text re form end quote="[\"']"
     end='\s*[]);&|<>`]|\s+(#|[0-9]+[<>])|\\+[nrtfv0-4x]'
-    end="$quote*(~|\.\.?)\/?($end|$quote+(\s|[;&|)]|$))"
+    end="$quote*(~|\.\.?)/?($end|$quote+(\s|[;&|)]|$))"
     re="(^|[^[:alnum:]_-]|-[[:alnum:]]*S)$RM_WORD$quote*\s+(-[rf]+\s+|--no-preserve-root\s+)*($DELETE_TARGET|$end)"
     kept=$(strip_empty_expansions "$1")
     text=${kept//[\"\']/}
@@ -426,6 +429,67 @@ s/\$IFS([^A-Za-z0-9_]|$)/ \1/
 ta'
 }
 
+# A session's own temporary files are safe to delete. A safe path is a literal
+# absolute one below .../Temp/claude/<...>/scratchpad/, with no link along it.
+scratch_path_is_safe() {
+    local path=${1//\\//} current i
+    local -a parts
+    # No segment ends with a dot: that covers . and .. and names Windows trims.
+    [[ "$path" =~ \.(/|$) ]] && return 1
+    IFS=/ read -ra parts <<< "$path"
+    current=${parts[0]}
+    for (( i = 1; i < ${#parts[@]}; i++ )); do
+        current+="/${parts[i]}"
+        [[ -L "$current" ]] && return 1
+    done
+    return 0
+}
+
+# True only when the whole line is a plain cleanup of scratchpad files: every
+# command on it is an rm of safe paths, or one that only reads or makes folders.
+# Anything else, including a command that could make a link, is checked as usual.
+delete_is_only_scratchpad() {
+    local text segment word found=0 targets
+    local seg='[A-Za-z0-9._~+-]+' plain quoted root
+    local -a words
+    text=${COMMAND//$'\r\n'/$'\n'}
+    [[ "$text" == *$'\\\n'* ]] && return 1
+    text=$(printf '%s' "$text" |
+        LC_ALL=C sed -E 's@(^|[[:blank:]])(2>&1|2?>/dev/null)([[:blank:];&|]|$)@\1\3@g') || return 1
+    # No expansion, substitution, glob, redirect or comment anywhere.
+    case $text in
+        *[\$\`\(\)\{\}\<\>\#\*\?\[]*) return 1 ;;
+    esac
+    root="([A-Za-z]:)?(/$seg)*/AppData/Local/Temp/claude"
+    plain="^$root(/$seg)+/scratchpad(/$seg)+\$"
+    # Only a quoted path may use backslashes: unquoted, the shell drops them.
+    quoted=${plain//\//[\\/]}
+    # Splitting inside quotes only splits more, and each piece must still pass.
+    while IFS= read -r segment; do
+        IFS=$' \t' read -ra words <<< "$segment"
+        (( ${#words[@]} )) || continue
+        case ${words[0]} in
+            cd | ls | pwd | echo | mkdir | grep | head | tail | wc) continue ;;
+            rm) ;;
+            *) return 1 ;;
+        esac
+        targets=0
+        for word in "${words[@]:1}"; do
+            [[ "$word" =~ ^(-[rRfv]+|--)$ ]] && continue
+            if [[ ! "$word" =~ $plain ]]; then
+                [[ "$word" == \"*\" || "$word" == \'*\' ]] && (( ${#word} > 2 )) || return 1
+                word=${word:1:${#word}-2}
+                [[ "$word" =~ $quoted ]] || return 1
+            fi
+            scratch_path_is_safe "$word" || return 1
+            targets=1
+            found=1
+        done
+        (( targets )) || return 1
+    done <<< "${text//[;&|]/$'\n'}"
+    (( found ))
+}
+
 block_sensitive_delete() {
     log_block "rm on sensitive path"
     echo "BLOCKED: rm on sensitive path detected." >&2
@@ -444,7 +508,7 @@ block_sensitive_delete() {
 DELETE_CMD=""
 DISGUISED=0
 QUOTED_ONLY=1
-if ! delete_is_only_quoted_text; then
+if ! delete_is_only_quoted_text && ! delete_is_only_scratchpad; then
     QUOTED_ONLY=0
     continuation=$'\\\n'
     # Quoted, so the backslash is literal and not a pattern escape.
@@ -528,7 +592,7 @@ if printf '%s' "$COMMAND" | grep -qE '^\s*git\s+clean\s+-[a-z]*[fd]|;\s*git\s+cl
 fi
 
 # --- Check 4: chmod 777 on broad paths ---
-if printf '%s' "$COMMAND" | grep -qE 'chmod\s+(-R\s+)?777\s+(\/|~|\.)'; then
+if printf '%s' "$COMMAND" | grep -qE 'chmod\s+(-R\s+)?777\s+(/|~|\.)'; then
     echo "BLOCKED: chmod 777 on broad path is a security risk." >&2
     echo "" >&2
     echo "Command: $COMMAND" >&2
@@ -536,7 +600,7 @@ if printf '%s' "$COMMAND" | grep -qE 'chmod\s+(-R\s+)?777\s+(\/|~|\.)'; then
 fi
 
 # --- Check 5: find -delete on broad patterns ---
-if printf '%s' "$COMMAND" | grep -qE 'find\s+(\/|~|\.\.)\s.*-delete'; then
+if printf '%s' "$COMMAND" | grep -qE 'find\s+(/|~|\.\.)\s.*-delete'; then
     echo "BLOCKED: find -delete on broad path risks mass deletion." >&2
     echo "" >&2
     echo "Command: $COMMAND" >&2

@@ -591,3 +591,121 @@ def test_recursive_delete_of_a_protected_root_is_blocked(command: str, tmp_path:
 )
 def test_cleanup_near_a_protected_root_is_allowed(command: str, tmp_path: Path) -> None:
     assert run_guard(command, tmp_path / "blocked.log") == 0
+
+
+SCRATCH = "C:/Users/x/AppData/Local/Temp/claude/s/1a2b/scratchpad"
+SCRATCH_MSYS = "/c/Users/x/AppData/Local/Temp/claude/s/1a2b/scratchpad"
+SCRATCH_WIN = SCRATCH.replace("/", "\\")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"rm -rf {SCRATCH}/work",
+        f"rm -r {SCRATCH_MSYS}/a/b.txt",
+        f'rm -rf "{SCRATCH}/work"',
+        f"rm -rf '{SCRATCH_WIN}\\work'",
+        f'rm -rf "{SCRATCH_WIN}\\work"',
+        f"rm -rf {SCRATCH}/one {SCRATCH}/two",
+        f"cd /c/repo && rm -rf {SCRATCH}/work; ls",
+        f"rm -rf {SCRATCH}/.cache-1 2>/dev/null",
+        f"rm -rf {SCRATCH}/work\nls",
+    ],
+)
+def test_delete_inside_the_scratchpad_is_allowed(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"rm -rf {SCRATCH}",
+        f"rm -rf {SCRATCH}/",
+        f"rm -rf {SCRATCH}/work/",
+        f"rm -rf {SCRATCH}/..",
+        f"rm -rf {SCRATCH}/../x",
+        f"rm -rf {SCRATCH}/a/../..",
+        f"rm -rf {SCRATCH}/./..",
+        f"rm -rf {SCRATCH}/...",
+        f"rm -rf {SCRATCH}/*",
+        f"rm -rf {SCRATCH}/a*",
+        f"rm -rf {SCRATCH}/a?",
+        f"rm -rf {SCRATCH}/[ab]",
+        f"rm -rf {SCRATCH}/{{a,..}}",
+        f"rm -rf {SCRATCH}/$x",
+        f'rm -rf "{SCRATCH}/$x"',
+        f"rm -rf {SCRATCH}/$(echo ..)",
+        f"rm -rf {SCRATCH}/`echo ..`",
+        f'rm -rf {SCRATCH}/a"/../../.."',
+        f"rm -rf {SCRATCH}/a\\\n/../../..",
+        f"rm -rf {SCRATCH}/a /etc",
+        f"rm -rf {SCRATCH}/a ~/",
+        f"rm -rf /etc {SCRATCH}/a",
+        f"rm -rf {SCRATCH}/a; rm -rf /c/Users",
+        f"rm -rf {SCRATCH_WIN}\\a",
+        "rm -rf C:/Users/x/AppData/Local/Temp/claude",
+        "rm -rf C:/Users/x/AppData/Local/Temp",
+        "rm -rf C:/Users/x/Documents/scratchpad/a",
+        f"ln -s /c/Users {SCRATCH}/l && rm -rf {SCRATCH}/l/x",
+        f"rm -rf ~ {SCRATCH}/a",
+        f"rm -rf . {SCRATCH}/a",
+        f"rm -rf /root {SCRATCH}/a",
+        f"rm -rf /c/Users {SCRATCH}/a",
+        f"rm -rf $HOME {SCRATCH}/a",
+        f"rm {SCRATCH}/a -rf /root",
+        f"l\\\n -s /c/Users {SCRATCH}/l && rm -rf {SCRATCH}/l/x",
+        f"'l'n -s /c/Users {SCRATCH}/l && rm -rf {SCRATCH}/l/x",
+        f"cp -as /c/Users {SCRATCH}/l && rm -rf {SCRATCH}/l/x",
+        f"mv /c/lnk {SCRATCH}/l && rm -rf {SCRATCH}/l/x",
+        f"tar xf a.tar -C {SCRATCH} && rm -rf {SCRATCH}/l/x",
+        f"New-Item -ItemType junction x; rm -rf {SCRATCH}/l/x",
+        f"rm -rf {SCRATCH}/a # \\\nrm -rf /c/Users/x/Documents",
+        f'rm -rf {SCRATCH}/a ";" /etc',
+        f"echo x | xargs rm -rf {SCRATCH}/a /etc",
+        f"rm -rf {SCRATCH}/a\\rb/../..",
+    ],
+)
+def test_delete_that_could_leave_the_scratchpad_is_blocked(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 2
+
+
+def test_delete_through_a_link_in_the_scratchpad_is_blocked(tmp_path: Path) -> None:
+    # Calls the function: on Linux a tmp_path is not a path the guard blocks anyway.
+    scratch = tmp_path / "AppData/Local/Temp/claude/s/1/scratchpad"
+    scratch.mkdir(parents=True)
+    try:
+        (scratch / "link").symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        pytest.skip("cannot create a symlink here")
+    script = 'eval "$(sed -n "/^scratch_path_is_safe()/,/^}/p" "$1")"; scratch_path_is_safe "$2"'
+
+    def is_safe(path: str) -> int:
+        args = [BASH, "-c", script, "_", HOOK.as_posix(), path]
+        return subprocess.run(args, timeout=60, check=False).returncode
+
+    assert is_safe(f"{scratch.as_posix()}/plain") == 0
+    assert is_safe(f"{scratch.as_posix()}/link") == 1
+    assert is_safe(f"{scratch.as_posix()}/link/x") == 1
+    (tmp_path / "up").symlink_to(tmp_path / "AppData", target_is_directory=True)
+    above = f"{tmp_path.as_posix()}/up/Local/Temp/claude/s/1/scratchpad/plain"
+    assert is_safe(above) == 1
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["rm -rf /etc", "rm -rf / --no-preserve-root", "chmod 777 /", "find / -delete"],
+)
+def test_block_message_is_all_that_reaches_stderr(command: str, tmp_path: Path) -> None:
+    result = subprocess.run(
+        [BASH, str(HOOK)],
+        input=json.dumps({"tool_input": {"command": command}}),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=dict(os.environ, CC_BLOCK_LOG=(tmp_path / "b.log").as_posix(), CC_ALLOW_DESTRUCTIVE="0"),
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert result.stderr.startswith("BLOCKED:"), result.stderr
+    assert "warning" not in result.stderr
