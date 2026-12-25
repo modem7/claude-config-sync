@@ -601,6 +601,11 @@ def test_cleanup_near_a_protected_root_is_allowed(command: str, tmp_path: Path) 
         "ls # \\\nrm -rf $HOME",
         "rm -rf dist # a \\\nrm -rf /c/Users",
         "rm -rf foo # a\\\\\nrm -rf /root",
+        "echo b\\\\\nrm -rf /root",
+        "ls # x \\\nrm \\\n  ~/x \"tmp\"/a",
+        "ls # x \\\nrm \\\n  ../x \"dist\"",
+        "echo b\\\\\\\\\nrm -rf /root",
+        "echo b\\\\\r\nrm -rf /root",
         "rm -rf foo # a\\\\\\\nrm -rf /root",
         "rm -rf foo # \\\nrm -rf \\\n  /root",
         "rm -rf foo # \\\nr\\\nm -rf /root",
@@ -625,6 +630,9 @@ def test_delete_after_a_comment_that_ends_in_a_backslash_is_blocked(
         "ls # list \\\nrm -rf node_modules",
         "# deploy\ncp -r platform \\\n  /home/x/app",
         "# sync\nrsync -a src/form \\\n  ../out/",
+        "echo b\\\\\nrm -rf node_modules",
+        "echo a\\\\\ncp -r platform \\\n  /home/x/app",
+        "echo a\\\\\nrsync -a src/form \\\n  ../out/",
     ],
 )
 def test_cleanup_beside_a_comment_and_a_backslash_is_allowed(command: str, tmp_path: Path) -> None:

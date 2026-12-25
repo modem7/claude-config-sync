@@ -18,7 +18,8 @@
 #   - rm -rf / rm -r on root, home, or parent paths (/, ~, .., /home, /etc)
 #   - recursive delete of /root, /opt, $HOME, $USERPROFILE, a drive root or the
 #     Windows Users folder (/c/Users, C:/Users), also with $IFS as the separator
-#   - a recursive delete on the line after a comment that ends in a backslash
+#   - a recursive delete on the line after a comment that ends in a backslash,
+#     or after a line that ends in an even number of them
 #   - git reset --hard
 #   - git checkout / git switch with --force, -f or --discard-changes
 #   - git clean -fd / git clean -fdx
@@ -506,21 +507,22 @@ block_sensitive_delete() {
     exit 2
 }
 
-# A backslash at the end of a comment does not continue it: the next line runs.
-# Prints the command with those lines apart and every other continuation joined,
-# and fails when there is no such line. A # inside quotes is taken for a comment
-# too, which can only block more.
-split_comment_continuations() {
-    local line current="" split=1 comment='(^|[[:blank:];&|()])#'
+# A line does not continue when its backslash ends a comment, or when it ends in
+# an even number of them: the next line runs. Prints the command with those lines
+# apart and every other continuation joined, and fails when there is no such
+# line. A # inside quotes is taken for a comment too, which can only block more.
+split_false_continuations() {
+    local line current="" trail split=1 comment='(^|[[:blank:];&|()])#'
     while IFS= read -r line || [[ -n "$line" ]]; do
         current+=$line
         if [[ "$current" == *\\ ]]; then
-            if [[ ! "$current" =~ $comment ]]; then
+            trail=${current##*[!\\]}
+            if (( ${#trail} % 2 == 1 )) && [[ ! "$current" =~ $comment ]]; then
                 current=${current%\\}
                 continue
             fi
             # All of them: one left behind would join the lines again.
-            while [[ "$current" == *\\ ]]; do current=${current%\\}; done
+            current=${current%"$trail"}
             split=0
         fi
         printf '%s\n' "$current"
@@ -545,7 +547,9 @@ check_deletes() {
         stripped=${stripped//"$continuation"/}
         joined=$stripped
         stripped=${stripped//[\"\'\\]/}
-        if printf '%s' "$COMMAND" | grep -qE "$DELETE_RE"; then
+        # The unbounded match also hits "platform /home", and a reread has its
+        # continued lines joined already, so there it needs a word boundary.
+        if printf '%s' "$COMMAND" | grep -qE "${2:+(^|[^[:alnum:]_-])}$DELETE_RE"; then
             DELETE_CMD=$COMMAND
         elif printf '%s' "$stripped" | grep -qE "(^|[^[:alnum:]_-])$DELETE_RE"; then
             DELETE_CMD=$stripped
@@ -599,8 +603,8 @@ check_deletes() {
 
 check_deletes "$COMMAND"
 # A second reading, so it can only block more.
-if [[ "$COMMAND" == *'#'*\\* ]] && reread=$(split_comment_continuations "$COMMAND"); then
-    check_deletes "$reread"
+if [[ "$COMMAND" == *\\*$'\n'* ]] && reread=$(split_false_continuations "$COMMAND"); then
+    check_deletes "$reread" reread
 fi
 
 # --- Check 2: git reset --hard ---
