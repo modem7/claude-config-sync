@@ -24,6 +24,11 @@
     ]
   },
   "model": "opusplan",
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
   "deniedMcpServers": [
     {
       "serverName": "github"
