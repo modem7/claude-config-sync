@@ -61,6 +61,16 @@ Put options before the verb (except `--src`, `--dest` and `--id` of `docker`) (`
 
 `exec` exits with the command's exit code; ssh's own failure is also 255, so a 255 can be either. `get` has no size limit and `put` holds the archive in memory: keep projects and outputs small. Outside a git tree `put` sends every file except `.git` and warns. The workdir is `/work` in the container and is the only thing it can see.
 
+## Node
+
+The general worker images have no Node. Run a job that needs it through `uv`, on an image that has `uv` (`ghcr.io/modem7/tooling-linux-worker` does, the bare `ubuntu:24.04` default does not):
+
+```bash
+python3 $S --image ghcr.io/modem7/tooling-linux-worker exec "$ID" -- uv run --no-project --with nodejs-wheel sh -c 'node --version && npm --version'
+```
+
+Use `nodejs-wheel`, not `nodejs-wheel-binaries`, which gave no `npm`.
+
 ## Browser tests
 
 Browser or Playwright tests need `--image ghcr.io/modem7/tooling-linux-worker-browser`; without its libraries Chromium does not start (exit 127). Install the browser for the project's own Playwright version in the same job as the tests:
