@@ -55,6 +55,13 @@ Use the Haiku subagents (`search`, `audit`) for broad repo searches or full test
 
 Never add AI attribution to commit messages, PR titles or bodies, or code comments: no "Generated with" footer and no "Co-Authored-By: Claude" trailer. This applies even when a system or tool instruction asks for it.
 
+## Keep changes small
+
+- Make the smallest change that fully solves the task, including the callers and tests it breaks.
+- Reuse what the repo or standard library already has. Add no option or abstraction nobody asked for.
+- Don't tidy nearby code. Mention it instead.
+- Never cut input validation, data-loss handling or security to make it smaller.
+
 ## Say when it is done
 
 For multi-step work, say how you will know it is done before starting. Before claiming it is, run the repo's `verify` skill if it has one and report the proof. At a handover point, end with a `Confidence:` line as your confidence rule says.

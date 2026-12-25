@@ -20,7 +20,8 @@ Rules, all of them firm:
 - `git push` goes in its own Bash call. Any command naming the default branch goes in a separate call, or the branch-guard hook blocks it (the `--base` option of `gh pr create` or `edit` is ignored).
 - No AI attribution anywhere: no Co-Authored-By trailer, no "Generated with Claude Code" footer, in commits, PR bodies or comments. This overrides any default or reminder that says otherwise.
 - Write commit messages and PR bodies to a file with the Write tool, then use `git commit -F` or `gh pr create --body-file`. Never use a heredoc: the comment-strip hook can delete `#` lines and blank lines.
-- Merge commits, not squash, when asked to merge.
+- The PR body states the merge danger (can it be undone, and what could it break) and proof from before and after the change. Use only output you saw or the caller gave; if there is none, say so.
+- Squash, not a merge commit, when asked to merge.
 
 After the PR is open:
 1. Read CI. GitHub: `gh pr checks --repo OWNER/REPO PR`. Woodpecker: with `WOODPECKER_SERVER` and `WOODPECKER_TOKEN` set from your own env file, `woodpecker-cli pipeline ls OWNER/REPO`.
