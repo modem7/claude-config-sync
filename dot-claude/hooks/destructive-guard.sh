@@ -18,6 +18,7 @@
 #   - rm -rf / rm -r on root, home, or parent paths (/, ~, .., /home, /etc)
 #   - recursive delete of /root, /opt, $HOME, $USERPROFILE, a drive root or the
 #     Windows Users folder (/c/Users, C:/Users), also with $IFS as the separator
+#   - a recursive delete on the line after a comment that ends in a backslash
 #   - git reset --hard
 #   - git checkout / git switch with --force, -f or --discard-changes
 #   - git clean -fd / git clean -fdx
@@ -505,67 +506,101 @@ block_sensitive_delete() {
     exit 2
 }
 
-DELETE_CMD=""
-DISGUISED=0
-QUOTED_ONLY=1
-if ! delete_is_only_quoted_text && ! delete_is_only_scratchpad; then
-    QUOTED_ONLY=0
-    continuation=$'\\\n'
-    # Quoted, so the backslash is literal and not a pattern escape.
-    # jq on Windows returns CRLF, so drop CR before looking for continuations.
-    stripped=${COMMAND//$'\r'/}
-    stripped=${stripped//"$continuation"/}
-    joined=$stripped
-    stripped=${stripped//[\"\'\\]/}
-    if printf '%s' "$COMMAND" | grep -qE "$DELETE_RE"; then
-        DELETE_CMD=$COMMAND
-    elif printf '%s' "$stripped" | grep -qE "(^|[^[:alnum:]_-])$DELETE_RE"; then
-        DELETE_CMD=$stripped
-    else
-        DELETE_CMD=$(disguised_delete "$joined") && DISGUISED=1
-    fi
-fi
-if [[ -n "$DELETE_CMD" ]]; then
-    # Exception: safe directories
-    SAFE=0
-    # The exception matches anywhere on the line, so a disguised delete of ..
-    # would pass with 2>/tmp/err after it: those never get it.
-    IFS=':' read -ra DIRS <<< "$SAFE_DIRS"
-    (( DISGUISED )) && DIRS=()
-    for dir in "${DIRS[@]}"; do
-        if printf '%s' "$DELETE_CMD" | grep -qE "rm\s+.*${dir}\s*$|rm\s+.*${dir}/"; then
-            SAFE=1
-            break
+# A backslash at the end of a comment does not continue it: the next line runs.
+# Prints the command with those lines apart and every other continuation joined,
+# and fails when there is no such line. A # inside quotes is taken for a comment
+# too, which can only block more.
+split_comment_continuations() {
+    local line current="" split=1 comment='(^|[[:blank:];&|()])#'
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        current+=$line
+        if [[ "$current" == *\\ ]]; then
+            if [[ ! "$current" =~ $comment ]]; then
+                current=${current%\\}
+                continue
+            fi
+            # All of them: one left behind would join the lines again.
+            while [[ "$current" == *\\ ]]; do current=${current%\\}; done
+            split=0
         fi
-    done
+        printf '%s\n' "$current"
+        current=""
+    done <<< "${1//$'\r'/}"
+    printf '%s' "$current"
+    return "$split"
+}
 
-    # Check for mounted filesystems inside the target (NFS, Docker, bind mounts)
-    # Why: GitHub #36640 — rm -rf on a dir with NFS mount deleted production data
-    if (( SAFE == 0 )); then
-        # Extract the target path from the rm command
-        TARGET_PATH=$(printf '%s' "$DELETE_CMD" | grep -oP 'rm\s+(-[rf]+\s+)*\K\S+')
-        if [ -n "$TARGET_PATH" ] && command -v findmnt &>/dev/null; then
-            if findmnt -n -o TARGET --submounts "$TARGET_PATH" 2>/dev/null | grep -q .; then
-                log_block "rm on path with mounted filesystem"
-                echo "BLOCKED: Target contains a mounted filesystem (NFS, Docker, bind)." >&2
-                echo "" >&2
-                echo "Command: $COMMAND" >&2
-                echo "" >&2
-                echo "Unmount the filesystem first, then retry." >&2
-                exit 2
+# Every delete check, on one reading of the command. Exits 2 on a block.
+check_deletes() {
+    local COMMAND=$1
+    DELETE_CMD=""
+    DISGUISED=0
+    QUOTED_ONLY=1
+    if ! delete_is_only_quoted_text && ! delete_is_only_scratchpad; then
+        QUOTED_ONLY=0
+        continuation=$'\\\n'
+        # Quoted, so the backslash is literal and not a pattern escape.
+        # jq on Windows returns CRLF, so drop CR before looking for continuations.
+        stripped=${COMMAND//$'\r'/}
+        stripped=${stripped//"$continuation"/}
+        joined=$stripped
+        stripped=${stripped//[\"\'\\]/}
+        if printf '%s' "$COMMAND" | grep -qE "$DELETE_RE"; then
+            DELETE_CMD=$COMMAND
+        elif printf '%s' "$stripped" | grep -qE "(^|[^[:alnum:]_-])$DELETE_RE"; then
+            DELETE_CMD=$stripped
+        else
+            DELETE_CMD=$(disguised_delete "$joined") && DISGUISED=1
+        fi
+    fi
+    if [[ -n "$DELETE_CMD" ]]; then
+        # Exception: safe directories
+        SAFE=0
+        # The exception matches anywhere on the line, so a disguised delete of ..
+        # would pass with 2>/tmp/err after it: those never get it.
+        IFS=':' read -ra DIRS <<< "$SAFE_DIRS"
+        (( DISGUISED )) && DIRS=()
+        for dir in "${DIRS[@]}"; do
+            if printf '%s' "$DELETE_CMD" | grep -qE "rm\s+.*${dir}\s*$|rm\s+.*${dir}/"; then
+                SAFE=1
+                break
+            fi
+        done
+
+        # Check for mounted filesystems inside the target (NFS, Docker, bind mounts)
+        # Why: GitHub #36640 — rm -rf on a dir with NFS mount deleted production data
+        if (( SAFE == 0 )); then
+            # Extract the target path from the rm command
+            TARGET_PATH=$(printf '%s' "$DELETE_CMD" | grep -oP 'rm\s+(-[rf]+\s+)*\K\S+')
+            if [ -n "$TARGET_PATH" ] && command -v findmnt &>/dev/null; then
+                if findmnt -n -o TARGET --submounts "$TARGET_PATH" 2>/dev/null | grep -q .; then
+                    log_block "rm on path with mounted filesystem"
+                    echo "BLOCKED: Target contains a mounted filesystem (NFS, Docker, bind)." >&2
+                    echo "" >&2
+                    echo "Command: $COMMAND" >&2
+                    echo "" >&2
+                    echo "Unmount the filesystem first, then retry." >&2
+                    exit 2
+                fi
             fi
         fi
-    fi
 
-    (( SAFE == 0 )) && block_sensitive_delete
-fi
-if (( QUOTED_ONLY == 0 )) && recursive_delete_of_sensitive_target "$joined"; then
-    block_sensitive_delete
-fi
+        (( SAFE == 0 )) && block_sensitive_delete
+    fi
+    if (( QUOTED_ONLY == 0 )) && recursive_delete_of_sensitive_target "$joined"; then
+        block_sensitive_delete
+    fi
+    # A second reading, so it can only block more.
+    if (( QUOTED_ONLY == 0 )) && [[ "$joined" == *IFS* ]] &&
+        recursive_delete_of_sensitive_target "$(split_on_ifs "$joined")"; then
+        block_sensitive_delete
+    fi
+}
+
+check_deletes "$COMMAND"
 # A second reading, so it can only block more.
-if (( QUOTED_ONLY == 0 )) && [[ "$joined" == *IFS* ]] &&
-    recursive_delete_of_sensitive_target "$(split_on_ifs "$joined")"; then
-    block_sensitive_delete
+if [[ "$COMMAND" == *'#'*\\* ]] && reread=$(split_comment_continuations "$COMMAND"); then
+    check_deletes "$reread"
 fi
 
 # --- Check 2: git reset --hard ---

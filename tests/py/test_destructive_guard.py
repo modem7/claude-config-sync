@@ -593,6 +593,44 @@ def test_cleanup_near_a_protected_root_is_allowed(command: str, tmp_path: Path) 
     assert run_guard(command, tmp_path / "blocked.log") == 0
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf foo # \\\nrm -rf /root",
+        "rm -rf foo # \\\r\nrm -rf /opt",
+        "ls # \\\nrm -rf $HOME",
+        "rm -rf dist # a \\\nrm -rf /c/Users",
+        "rm -rf foo # a\\\\\nrm -rf /root",
+        "rm -rf foo # a\\\\\\\nrm -rf /root",
+        "rm -rf foo # \\\nrm -rf \\\n  /root",
+        "rm -rf foo # \\\nr\\\nm -rf /root",
+        "rm -rf foo # \\\nrm -rf${IFS}/root",
+        "ls # a\\\nr'm' -f /etc/passwd",
+        "ls # a\\\r\nr'm' -f /etc/passwd",
+        "ls # a\\\nrm -f \"/etc/passwd\"",
+        "ls # a\\\nrm.exe -f /etc/passwd",
+        "ls # a\\\nr\\m -f /home/x/f",
+    ],
+)
+def test_delete_after_a_comment_that_ends_in_a_backslash_is_blocked(
+    command: str, tmp_path: Path
+) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf \\\n  dist # old output",
+        "ls # list \\\nrm -rf node_modules",
+        "# deploy\ncp -r platform \\\n  /home/x/app",
+        "# sync\nrsync -a src/form \\\n  ../out/",
+    ],
+)
+def test_cleanup_beside_a_comment_and_a_backslash_is_allowed(command: str, tmp_path: Path) -> None:
+    assert run_guard(command, tmp_path / "blocked.log") == 0
+
+
 SCRATCH = "C:/Users/x/AppData/Local/Temp/claude/s/1a2b/scratchpad"
 SCRATCH_MSYS = "/c/Users/x/AppData/Local/Temp/claude/s/1a2b/scratchpad"
 SCRATCH_WIN = SCRATCH.replace("/", "\\")
