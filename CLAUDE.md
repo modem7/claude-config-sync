@@ -39,4 +39,4 @@ This repo syncs Claude Code's global config (`CLAUDE.md`, `settings.json`, `keyb
 - `docs/doc-map.md`: which doc to update for each kind of change, and the twins that must stay in step.
 - `docs/agents.md`: the shared agents, their models and rules.
 - `docs/superpowers/specs/2026-07-25-claude-config-sync-design.md`: the design.
-- If they exist (private repo only): `private/` for repo-wide private notes, `weekly-review/` (the private weekly transcript review job, see its README), and `machines/<profile>/NOTES.md` for the profile you are working on, and `.claude/skills/verify/` (the checks to run before calling a change done). These never reach the public mirror.
+- If they exist (private repo only): `private/` for repo-wide private notes (`private/inventory.md` says what every skill, agent, hook, rule, plugin and MCP server does; update it when you change one), `weekly-review/` (the private weekly transcript review job, see its README), and `machines/<profile>/NOTES.md` for the profile you are working on, and `.claude/skills/verify/` (the checks to run before calling a change done). These never reach the public mirror.
