@@ -492,6 +492,13 @@ delete_is_only_scratchpad() {
     (( found ))
 }
 
+# Says what would pass, so a blocked command is not retried or worked around.
+allowed_routes() {
+    echo "" >&2
+    echo "Scratchpad files: run rm on its own, with literal absolute paths, forward slashes and no trailing slash." >&2
+    echo "Only writing or mentioning a delete: use the Write tool (Grep to search) instead." >&2
+}
+
 block_sensitive_delete() {
     log_block "rm on sensitive path"
     echo "BLOCKED: rm on sensitive path detected." >&2
@@ -504,6 +511,7 @@ block_sensitive_delete() {
     echo "" >&2
     echo "If you need to delete a specific subdirectory, target it directly:" >&2
     echo "  rm -rf ./specific-folder" >&2
+    allowed_routes
     exit 2
 }
 
@@ -674,6 +682,7 @@ elif printf '%s' "$COMMAND" | grep -qiE 'Remove-Item.*-Recurse.*-Force|Remove-It
     echo "" >&2
     echo "Remove-Item with recursive force-delete can destroy entire directories" >&2
     echo "irreversibly. Target specific files instead." >&2
+    allowed_routes
     exit 2
 fi
 # A force flag that belongs to a later command (git switch x && rm -f y) is not

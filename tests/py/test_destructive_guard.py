@@ -755,3 +755,27 @@ def test_block_message_is_all_that_reaches_stderr(command: str, tmp_path: Path) 
     assert result.returncode == 2
     assert result.stderr.startswith("BLOCKED:"), result.stderr
     assert "warning" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"rm -rf {SCRATCH}/work && git status",
+        "Remove-Item -Recurse -Force C:/Users/x/Documents",
+    ],
+)
+def test_block_message_names_the_allowed_route(command: str, tmp_path: Path) -> None:
+    env = dict(os.environ, CC_BLOCK_LOG=(tmp_path / "blocked.log").as_posix(), CC_ALLOW_DESTRUCTIVE="0")
+    result = subprocess.run(
+        [BASH, str(HOOK)],
+        input=json.dumps({"tool_input": {"command": command}}),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "Scratchpad files: run rm on its own" in result.stderr
+    assert "use the Write tool (Grep to search)" in result.stderr
