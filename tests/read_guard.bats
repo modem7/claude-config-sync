@@ -83,3 +83,24 @@ make_file() {
   run bash -c 'printf "" | sh -c "$1"' _ "$CMD"
   [ "$status" -eq 0 ]
 }
+
+@test "500 lines is allowed and 501 is blocked" {
+  make_file "$BATS_TEST_TMPDIR/at.txt" 500
+  run run_hook "$BATS_TEST_TMPDIR/at.txt"
+  [ "$status" -eq 0 ]
+  make_file "$BATS_TEST_TMPDIR/over.txt" 501
+  run run_hook "$BATS_TEST_TMPDIR/over.txt"
+  [ "$status" -eq 2 ]
+}
+
+@test "path with spaces is blocked" {
+  make_file "$BATS_TEST_TMPDIR/big file.txt" 600
+  run run_hook "$BATS_TEST_TMPDIR/big file.txt"
+  [ "$status" -eq 2 ]
+}
+
+@test "null limit counts as no limit" {
+  make_file "$BATS_TEST_TMPDIR/big.txt" 600
+  run run_hook "$BATS_TEST_TMPDIR/big.txt" null
+  [ "$status" -eq 2 ]
+}
