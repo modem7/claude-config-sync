@@ -487,7 +487,7 @@ def test_private_pentest_skill_is_never_published(world):
     private = (
         "dot-agents/skills/pentest-lead/SKILL.md",
         "dot-agents/skills/pentest-lead/templates/pentest-log.md",
-        "pentest-log.md",
+        "private/pentests/pentest-log.md",
         "docs/superpowers/specs/2026-12-23-pentest-lead-design.md",
     )
     for rel in private:
