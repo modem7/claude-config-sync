@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """claude_sync.mcpdoctor: the read-only MCP server check in `doctor`.
 
 Most tests build a bare SyncCtx over a fake home (no git), so they are

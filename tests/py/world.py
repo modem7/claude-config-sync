@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """A seeded origin and machines that clone it: the test world of
 tests/sync_pr.bats. `World.run` composes the steps claude-sync.sh's main
 does around the real do_push and the fake gh; `World.cli` runs the real

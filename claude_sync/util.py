@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Shared helpers: the Fail error, redact(), and run(), how a child process is started (gitflow._blob_head, which needs bytes, is the one exception)."""
 
 from __future__ import annotations

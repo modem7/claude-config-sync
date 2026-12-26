@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The repo's own .gitattributes must leave synced files byte-for-byte alone.
 
 Each test builds a throwaway repo with a copy of the real .gitattributes and

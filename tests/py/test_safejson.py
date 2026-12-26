@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """claude_sync.safejson: read JSON, write it back atomically and alike."""
 
 from __future__ import annotations

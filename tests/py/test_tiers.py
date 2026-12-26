@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Sync tiers (TIER=basic|full in machines/<hostname>.conf): basic never
 touches memory on either side, switching is non-destructive, and a switch
 from basic to full adopts memory without deleting. Placeholder hostnames

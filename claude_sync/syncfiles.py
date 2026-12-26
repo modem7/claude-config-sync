@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Copies tracked Claude Code config between the repo working tree and the
 real local paths: the Python port of lib/sync-files.sh.
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for `machine NAME ...` (claude_sync.machinecmd): editing another
 machine's tier, profile and settings override from this machine, and a
 throwaway cloud session picking it up through `remote`.

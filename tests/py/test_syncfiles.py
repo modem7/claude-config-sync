@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for claude_sync.syncfiles, ported from tests/sync_files.bats plus
 cases bash never needed (CRLF, spaces, stale same-size files, interrupted
 copies, symlinks)."""

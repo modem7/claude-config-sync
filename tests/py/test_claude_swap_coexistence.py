@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Apply keeps working beside a tool that links per-account profiles to ~/.claude.
 
 Account switchers such as claude-swap ("run" mode) start Claude Code with

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Test helpers ported from tests/test_helper.bash (merge_sync_pr,
 merge_and_converge, effective_show, refute). Plain functions, imported by
 test modules as `from helpers import ...`; every git call here runs under

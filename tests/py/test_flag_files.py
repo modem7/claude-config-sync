@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Issue 125: a sync PR can ship hooks, scripts and binaries to every
 machine. gitflow.flagged_files lists the new or changed ones; do_push
 prints them and keeps a block listing them in the PR body. Flag only,

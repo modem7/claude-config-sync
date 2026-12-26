@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for claude_sync.profile, ported from tests/profile.bats.
 
 profile.bats drives claude-sync.sh end to end. Here the same cases run at

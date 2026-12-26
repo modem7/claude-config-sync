@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 <#
 .SYNOPSIS
 One-command setup of claude-config on Windows (PowerShell 5.1 and 7).

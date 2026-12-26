@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for claude_sync.cli (the command line), ported from the cases of
 tests/sync_cli.bats and tests/profile.bats that go through claude-sync.sh
 itself: dispatch, usage, the feature-branch skip, the no-conf refusal,

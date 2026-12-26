@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for claude_sync.pr, ported from tests/sync_pr.bats (the PR and push
 cases; the converge and merge cases live in test_gitflow.py, which now runs
 on the real do_push too) plus the gh-missing and gh-not-logged-in messages.

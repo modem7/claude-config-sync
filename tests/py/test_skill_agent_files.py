@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tracked skill and agent files need valid frontmatter and no dangling relative links.
 
 A bad SKILL.md or agent file is synced to every machine, so CI catches it here.

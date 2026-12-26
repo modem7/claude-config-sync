@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """scripts/list_disabled.py: reports switched-off integrations by registry bucket.
 
 Each test fills the fake HOME with config files and a registry, runs the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for claude_sync.lock, the port of acquire_lock / release_lock."""
 
 from __future__ import annotations

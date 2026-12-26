@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The entry-point shims: claude-sync.sh / install.sh run the Python port
 and the Windows .cmd shims find Python with `py -3` first, then `python`."""
 

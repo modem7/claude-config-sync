@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Read a JSON file and write it back safely, in the layout it had.
 
 Used for files Claude Code itself rewrites (~/.claude.json and

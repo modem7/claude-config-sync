@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The commands the installer puts in ~/.local/bin (claude_sync.commands).
 Every test uses a throwaway home under tmp_path, never the real one.
 Placeholder names only: this file is published.

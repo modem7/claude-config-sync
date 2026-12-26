@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """dot-agents/skills/batch-run/batch.py: runs read-only commands in parallel.
 
 The script is loaded by path. Most tests call main() in process and read the

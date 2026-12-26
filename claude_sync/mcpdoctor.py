@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The read-only MCP server check `claude-sync doctor` prints (issue 75).
 
 Reads ~/.claude.json (found next to the Claude home, so a test's fake home

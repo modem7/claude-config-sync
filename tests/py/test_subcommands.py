@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for the override and profile subcommands (claude_sync.doctor),
 ported from the override cases of tests/sync_cli.bats and the profile
 list/show/use/copy cases of tests/profile.bats. The functions are called

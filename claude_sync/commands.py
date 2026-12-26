@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The commands the installer puts in ~/.local/bin, each calling a script in
 the clone it set up:
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for claude_sync.preview: `status`, `diff` and `sync|pull --dry-run`.
 
 They run the real sync code against a throwaway copy of the clone and the

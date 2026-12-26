@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for doctor.repin_marketplaces: after an apply, a marketplace this
 machine already has, from the same repo, is re-added when only its pinned
 `ref` changed, and its installed plugins are updated. Claude Code otherwise

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Opt-in sync of the user-scope MCP servers in ~/.claude.json (issue 75).
 
 Only the top-level `mcpServers` object is read or written; projects.* and

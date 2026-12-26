@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The cloud setup script in the README, run for real under a fake HOME.
 
 The script is README text that users paste into their environment, so these

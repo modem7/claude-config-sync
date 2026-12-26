@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # Ensures the gh CLI is present, since Claude Code is configured to drive
 # GitHub via gh directly (see dot-claude/settings.json — the github MCP
 # plugin is intentionally disabled now that gh covers the same ground).

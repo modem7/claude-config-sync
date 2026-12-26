@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # ================================================================
 # secret-guard.sh — Secret/Credential Leak Prevention
 # ================================================================
@@ -12,7 +15,7 @@
 #   - echo $API_KEY or printenv (exposing secrets in output)
 #
 # TRIGGER: PreToolUse
-# MATCHER: "Bash"
+# MATCHER: "Bash|PowerShell"
 #
 # WHAT IT BLOCKS (exit 2):
 #   - git add .env / .env.local / .env.production
@@ -23,6 +26,9 @@
 #   - git add specific safe files
 #   - Reading .env for application use (not committing)
 #   - All non-git-add commands
+#
+# LIMITS: "git -C dir add" is not checked, in either shell. PowerShell
+#   is read by lib-powershell.sh, which lists what it misses.
 #
 # CONFIGURATION:
 #   CC_SECRET_PATTERNS — colon-separated additional patterns to block
@@ -35,6 +41,15 @@ COMMAND=$(json_get tool_input.command "$INPUT")
 
 if [[ -z "$COMMAND" ]]; then
     exit 0
+fi
+
+# PowerShell: check the same commands written as Bash, without quotes.
+if is_powershell "$INPUT"; then
+    { . "$(dirname "${BASH_SOURCE[0]}")/lib-powershell.sh" && COMMAND=$(ps_commands bash "$COMMAND"); } ||
+        { echo "BLOCKED: $(basename "$0") cannot read this PowerShell command (lib-powershell.sh or awk failed)." >&2; exit 2; }
+    COMMAND=${COMMAND//\'/}
+    # .\ is how PowerShell completes the current folder.
+    COMMAND=$(sed -E 's@ \./+( |$)@ .\1@g' <<< "$COMMAND")
 fi
 
 # --- Check 1: git add of secret files ---

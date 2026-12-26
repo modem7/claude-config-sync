@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # ================================================================
 # comment-strip.sh — Strip bash comments that break permissions
 # ================================================================
@@ -15,6 +18,7 @@
 #
 # TRIGGER: PreToolUse
 # MATCHER: "Bash"
+#   Not PowerShell: it only serves the Bash(...) allow rules.
 #
 # INCIDENT: GitHub Issue #29582 (18 reactions)
 #   Users on linux/vscode report that bash comments added by Claude

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Discovery links from <claude_home>/skills/<name> to <agents_home>/skills/<name>.
 
 Claude Code discovers skills under ~/.claude/skills, but only ~/.agents/skills

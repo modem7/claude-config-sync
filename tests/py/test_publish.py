@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """publish: the public mirror export.
 
 Every test publishes to a local bare repo named by CLAUDE_CONFIG_PUBLIC_REPO_URL;

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for claude_sync.doctor (do_doctor), ported from the doctor cases of
 tests/sync_cli.bats and tests/profile.bats. do_doctor is called directly
 here, with the nested sync of `remediate` stubbed by World.run; the CLI

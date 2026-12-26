@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Two checks of destructive-guard.sh that must not match too widely or too narrowly.
 
 The force-checkout check must stay inside the git command it belongs to, and the

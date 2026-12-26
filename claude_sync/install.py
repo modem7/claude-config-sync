@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The installer: `python -m claude_sync.install [--repair|--reinstall]
 [--profile NAME] [--project-path PATH] [--tier basic|full] [--skip-python-deps]`.
 

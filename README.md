@@ -936,3 +936,7 @@ This project was vibe-assisted: designed and pair-programmed with [Claude](https
 This repo is a published mirror of the tool code (`install.sh`, `claude-sync.sh`, `get.sh`, `get.ps1`, `claude_sync/`, hooks, `tests/`) from its maintainer's private sync repo, with personal and private directories left out. It is not pushed to directly. To update, `git pull` this repo's default branch into your own clone, then re-run `install.sh` or `claude-sync.sh sync`.
 
 The mirror never includes the maintainer's `memory/`, `private/`, `weekly-review/`, `mcp/` or `machines/` folders.
+
+## Licence
+
+[AGPL-3.0-or-later](LICENSE), with attribution terms in [NOTICE](NOTICE). Versions released before the change remain available under MIT.

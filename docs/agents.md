@@ -17,7 +17,7 @@ The model in the table is each agent's default. The caller passes `model` (and `
 | Agent | Model | Tools | Use it to |
 |---|---|---|---|
 | `search` | Haiku | Read, Grep, Glob | Answer broad repo questions: where X lives, every use of a symbol. Returns paths and `file:line` only. |
-| `audit` | Haiku | Read, Grep, Glob, Bash | Check a diff for bugs and missed call sites, and run the relevant tests. Runs in a worktree, so the caller passes the diff. |
+| `audit` | Haiku | Read, Grep, Glob, Bash | Check a diff for bugs and missed call sites, and run the relevant tests. Runs in a worktree, so the caller passes the base, the commit and any uncommitted diff. |
 | `script-writer` | Sonnet | Read, Write, Edit, Bash, Grep, Glob | Write or rewrite a script or hook script as a full drop-in file. Not for one-line edits or config. |
 | `code-reviewer` | Opus | Read, Grep, Glob, Bash | Judgement review of a diff, branch or PR: bugs, missed call sites, security, compatibility, test gaps, work that differs from what was asked and code to cut. Review only. |
 | `pr-shepherd` | Haiku | Read, Write, Grep, Glob, Bash | Take a finished branch to an open PR, then report CI state once. |
@@ -40,7 +40,7 @@ The model in the table is each agent's default. The caller passes `model` (and `
 ## Notes per agent
 
 - **`search`** stops at paths and roles. It does not read file contents back to the caller.
-- **`audit`** starts from the last commit, so uncommitted work is invisible to it. Where there is no git repo to give it a worktree, it reviews the diff read-only and runs nothing. A machine without a repo needs a profile replacement without `isolation: worktree`; a profile can carry one.
+- **`audit`** gets a worktree that starts from the remote's default branch, so the caller passes the base to compare with, `git rev-parse HEAD` for it to check out, and any uncommitted diff. Where there is no git repo to give it a worktree, it reviews the diff read-only and runs nothing. A machine without a repo needs a profile replacement without `isolation: worktree`; a profile can carry one.
 - **`script-writer`** checks names, paths and flags against the real files. Bash scripts start with `set -euo pipefail`. Pass `model: opus` for hooks and other risky scripts.
 - **`code-reviewer`** reads the whole diff plus the callers and tests around it, and traces every bug to a concrete failing input before reporting it. It lists differences from the request and things to cut apart from bugs, and does not repeat findings the caller says were already rejected. It never edits, commits or comments on the PR. Use `audit` for the cheap pre-commit check and `shell-reviewer` for shell scripts.
 - **`pr-shepherd`** checks repo state first. It writes commit messages and PR bodies to a file and passes them with `-F` or `--body-file`, never a heredoc. `git push` runs alone, and any command naming the default branch runs in a separate call. The PR body states the merge danger and proof from before and after. It squashes when asked to merge. Woodpecker is read from `WOODPECKER_SERVER` and `WOODPECKER_TOKEN`.

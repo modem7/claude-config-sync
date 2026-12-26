@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The read-only secret scan in `claude-sync doctor` (issue 73): new or
 changed live files capture would take are reported by file, line and rule,
 never by value, as WARNING lines that leave the exit code alone.

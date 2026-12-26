@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # Shim: runs `python3 -m claude_sync` with every argument passed through. It
 # runs from the clone, so the package imports from here. The usage text is
 # USAGE in claude_sync/cli.py.

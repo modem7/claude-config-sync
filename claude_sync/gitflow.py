@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """How changes leave this machine: the git flow of claude-sync.sh.
 
 Nothing is ever committed or pushed to the default branch. Each machine

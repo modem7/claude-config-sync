@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Secret scan at capture: refused files are held back from the commit and
 stay live-only, everything else is captured and pushed, and the run exits 1.
 

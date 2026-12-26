@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Secret scan: rules, allow list, size limits, file and tree walks.
 
 Every token-shaped string is built at run time from pieces, so this file

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for claude_sync.gitflow, ported from the git-flow cases of
 tests/sync_cli.bats and tests/sync_pr.bats.
 

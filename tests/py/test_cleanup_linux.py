@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """dot-agents/skills/cleanup/cleanup_linux.py: the Linux cleanup script.
 
 The script is loaded by path and main() runs in process. Every test uses a

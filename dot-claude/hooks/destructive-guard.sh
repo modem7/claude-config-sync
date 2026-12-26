@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # ================================================================
 # destructive-guard.sh — Destructive Command Blocker
 # ================================================================
@@ -12,7 +15,7 @@
 #   (GitHub Issue #36339)
 #
 # TRIGGER: PreToolUse
-# MATCHER: "Bash"
+# MATCHER: "Bash|PowerShell"
 #
 # WHAT IT BLOCKS (exit 2):
 #   - rm -rf / rm -r on root, home, or parent paths (/, ~, .., /home, /etc)
@@ -25,6 +28,10 @@
 #   - git clean -fd / git clean -fdx
 #   - chmod -R 777 on sensitive paths
 #   - find ... -delete on broad patterns
+#   PowerShell tool: a recursive Remove-Item (any alias, cmd rd /s, del /s) of a
+#   drive root, home, the Users folder, the current folder or a parent; one with
+#   -Force unless every target is a safe directory or a literal scratchpad path;
+#   and the git commands above.
 #
 # WHAT IT ALLOWS (exit 0):
 #   - rm -rf on specific project subdirectories (node_modules, dist, build)
@@ -36,6 +43,10 @@
 #   - All non-destructive commands
 #   The safe-directory exception applies to each target of a recursive delete:
 #   one sensitive target blocks the whole command.
+#
+# LIMITS (PowerShell): a recursive delete without -Force of a target it cannot
+#   work out (a variable, pipeline input) passes, as do Get-ChildItem -Recurse |
+#   Remove-Item -Force and [IO.Directory]::Delete. See also lib-powershell.sh.
 #
 # CONFIGURATION:
 #   CC_ALLOW_DESTRUCTIVE=1 — disable this guard (not recommended)
@@ -608,6 +619,213 @@ check_deletes() {
         block_sensitive_delete
     fi
 }
+
+# --- The PowerShell tool ---
+# Its commands are read by lib-powershell.sh, not by the Bash checks below. Only
+# text handed to bash, wsl, ssh, docker or podman goes on to those.
+PS_DRIVE='([a-z]:|/[a-z]|/mnt/[a-z]|%(systemdrive|homedrive)%|\$env:(systemdrive|homedrive))'
+PS_HOME_RE="^(~|\\\$home|\\\$env:(userprofile|home)|%userprofile%|$PS_DRIVE?(\\\$env:homepath|%homepath%)|$PS_DRIVE?/(users|home)(/[^/]+)?|/(root|etc|usr|var|opt|mnt))\$"
+PS_CWD_RE='^(\.|\$pwd|\$\((pwd|gl|get-location)\))(\.path)?$'
+
+# Sets PATH_NORM: lower case, forward slashes, and . and name/.. taken out.
+ps_normalise() {
+    local p=${1,,} part i
+    local -a parts=() out=()
+    p=${p//\\//}
+    p=${p#*filesystem::}
+    p=${p#//[?.]/}
+    IFS=/ read -ra parts <<< "$p"
+    for i in "${!parts[@]}"; do
+        part=${parts[i]}
+        [[ -z "$part" && $i -gt 0 || "$part" == . ]] && continue
+        if [[ "$part" == .. ]] && (( ${#out[@]} )) && [[ "${out[-1]}" != .. ]]; then
+            # The parent of a drive root is the root.
+            [[ -z "${out[-1]}" || "${out[-1]}" == ?: ]] || unset 'out[-1]'
+            continue
+        fi
+        out+=("$part")
+    done
+    PATH_NORM=$(IFS=/; printf '%s' "${out[*]}")
+    [[ -n "$PATH_NORM" ]] || { [[ "$p" == /* ]] && PATH_NORM=/ || PATH_NORM=.; }
+}
+
+ps_is_safe_dir() {
+    local dir
+    local -a dirs
+    IFS=: read -ra dirs <<< "${SAFE_DIRS,,}"
+    for dir in "${dirs[@]}"; do
+        dir=${dir#/}; dir=${dir%/}
+        [[ -n "$dir" && "/$1/" == *"/$dir/"* ]] && return 0
+    done
+    return 1
+}
+
+# A drive root, home, the Users folder, the current folder or a parent.
+ps_is_protected() {
+    local p=$1 last=${1##*/}
+    if [[ "$last" == *[*?[]* ]]; then
+        if [[ "$p" != */* ]]; then
+            [[ "$last" =~ ^[*?.]+$ ]] && return 0
+        else
+            # A glob takes what is in the folder above it.
+            p=${p%/*}
+            [[ "$last" =~ ^[*?.]+$ || "$p" != .* ]] || return 1
+        fi
+    fi
+    [[ -z "$p" || "$p" == / || "$p" =~ ^$PS_DRIVE$ || "$p" =~ $PS_HOME_RE || "$p" =~ $PS_CWD_RE ]] && return 0
+    # C:\U*\name
+    [[ "$p" =~ ^$PS_DRIVE/[^/]*[*?[][^/]*(/[^/]+)?$ ]] && return 0
+    [[ "$p" == .. || "$p" == ../* ]] && ! ps_is_safe_dir "${p##*../}" && return 0
+    return 1
+}
+
+# May be deleted with -Recurse -Force: a safe directory or a scratchpad path,
+# written out in full.
+ps_is_expendable() {
+    local seg='[A-Za-z0-9._~+-]+' raw=${1//\\//}
+    [[ "$raw" == *[\$%@\(\{]* ]] && return 1
+    ps_is_safe_dir "$PATH_NORM" && return 0
+    raw=${raw%/}
+    [[ "$raw" =~ ^([A-Za-z]:)?(/$seg)*/AppData/Local/Temp/claude(/$seg)+/scratchpad(/$seg)+$ ]] &&
+        scratch_path_is_safe "$raw"
+}
+
+ps_block() {
+    log_block "$1"
+    echo "BLOCKED: $2" >&2
+    echo "" >&2
+    echo "Command: $COMMAND" >&2
+    echo "" >&2
+    echo "$3" >&2
+    exit 2
+}
+
+# The arguments of Remove-Item, one of its aliases, or cmd's rd and del.
+ps_check_delete() {
+    local word low recurse=0 force=0 skip=0 value=0 expendable=1 target
+    local -a targets=()
+    for word in "$@"; do
+        if (( skip )); then skip=0; value=1; continue; fi
+        # After a comma: more of the option's value, or one more target.
+        if [[ "$word" == $'\x1e'* ]]; then
+            (( value )) && continue
+            word=${word:1}
+        fi
+        value=0
+        low=${word,,}
+        case "$low" in
+            -r*:\$false | -fo*:\$false) ;;
+            # rm.exe -rf
+            -rf* | -fr*) recurse=1; force=1 ;;
+            -r | -r[e:]* | --recursive) recurse=1 ;;
+            -f | -fo* | --force) force=1 ;;
+            -pa*:* | -l*:* | -ps*:*) targets+=("${word#*:}") ;;
+            -*:*) value=1 ;;
+            -fi* | -i | -in* | -ex* | -e | -ea | -er* | -ev | -wa | -warn* | -wv | -ov | -ob | -out* | -pv | -cr* | -s | -st*) skip=1 ;;
+            -*) ;;
+            # Splatted options cannot be seen.
+            @*) recurse=1; force=1; targets+=("$word") ;;
+            *)
+                # The switches of rd and del, also run together: /s/q
+                if [[ "$low" =~ ^(/[sqfpa](:[a-z-]*)?)+$ ]]; then
+                    [[ "$low" == */s* ]] && recurse=1
+                    [[ "$low" == */q* ]] && force=1
+                else
+                    targets+=("$word")
+                fi ;;
+        esac
+    done
+    (( recurse )) || return 0
+    # No target: it comes down the pipeline.
+    (( ${#targets[@]} )) || expendable=0
+    for target in ${targets[@]+"${targets[@]}"}; do
+        ps_normalise "$target"
+        ps_is_protected "$PATH_NORM" && ps_block "rm on sensitive path" \
+            "recursive delete of a drive root, home, the current folder or a parent." \
+            "Name the specific folder to delete instead."
+        ps_is_expendable "$target" || expendable=0
+    done
+    (( force && ! expendable )) && ps_block "PowerShell destructive command" \
+        "Remove-Item with -Recurse and -Force." \
+        "Allowed targets: a build folder (${SAFE_DIRS//:/, }) or a full literal path below the session scratchpad, with no variable. Otherwise drop -Force or name single files."
+    return 0
+}
+
+# git clean with -n or --dry-run deletes nothing, even with -f. Only when every
+# word is a form known here: another option could take the -n as its value.
+ps_is_dry_clean() {
+    local word dry=0
+    for word in "$@"; do
+        case "$word" in
+            --) break ;;
+            --dry-run) dry=1 ;;
+            -*)
+                [[ "$word" =~ ^-[dfiqxXn]+$ ]] || return 1
+                [[ "$word" == *n* ]] && dry=1 ;;
+            *[\$@%\(\)\{\}]*) return 1 ;;
+        esac
+    done
+    (( dry ))
+}
+
+ps_check_git() {
+    local sub word listed=0
+    # The words of a comma list. lib-powershell.sh also prints it as one word.
+    [[ "$*" == *$'\x1e'* ]] && listed=1
+    set -- "${@#$'\x1e'}"
+    while (( $# )); do
+        case "$1" in
+            -C | -c | --git-dir | --work-tree | --namespace) shift; (( $# )) && shift ;;
+            -*) shift ;;
+            *) break ;;
+        esac
+    done
+    (( $# )) || return 0
+    sub=$1; shift
+    [[ "$sub" == clean ]] && (( ! listed )) && ps_is_dry_clean "$@" && return 0
+    for word in "$@"; do
+        [[ "$word" == -- ]] && (( ! listed )) && return 0
+        case "$sub:$word" in
+            reset:--hard) ps_block "git reset --hard" "git reset --hard discards all uncommitted changes." \
+                "Consider: git stash, or git reset --soft to keep changes staged." ;;
+            clean:--f* | clean:-[!-]*[fd]* | clean:-[fd]*) ps_block "git clean" "git clean removes untracked files permanently." \
+                "Consider: git clean -n (dry run) first to see what would be deleted." ;;
+            checkout:--force | switch:--force | checkout:-f | switch:-f | checkout:--discard-changes | switch:--discard-changes)
+                ps_block "git checkout/switch --force" "git checkout/switch with --force discards uncommitted changes." \
+                    "Consider: git stash before switching, or use git switch without --force." ;;
+        esac
+    done
+    return 0
+}
+
+# Leaves in BASH_TEXT what bash, wsl, ssh, docker or podman would run.
+ps_check() {
+    local lines line name text
+    local -a words
+    BASH_TEXT=""
+    lines=$(ps_commands words "$COMMAND") || return 1
+    while IFS= read -r line; do
+        IFS=$'\x1f' read -ra words <<< "$line"
+        name=${words[0],,}
+        case "$name" in
+            remove-item | ri | rm | rmdir | rd | del | erase) ps_check_delete "${words[@]:1}" ;;
+            rd/* | rmdir/* | del/* | erase/*) ps_check_delete "/${name#*/}" "${words[@]:1}" ;;
+            git) ps_check_git "${words[@]:1}" ;;
+            bash | sh | zsh)
+                text="${words[*]:1}"
+                [[ "$text" =~ ^(-[a-z-]+\ )*-[a-z]*c\ (.*)$ ]] && text=${BASH_REMATCH[2]}
+                BASH_TEXT+=$text$'\n' ;;
+            ssh | docker | podman) BASH_TEXT+="$name ${words[*]:1}"$'\n' ;;
+        esac
+    done <<< "$lines"
+}
+
+if is_powershell "$INPUT"; then
+    { . "$(dirname "${BASH_SOURCE[0]}")/lib-powershell.sh" && ps_check; } ||
+        { echo "BLOCKED: $(basename "$0") cannot read this PowerShell command (lib-powershell.sh or awk failed)." >&2; exit 2; }
+    [[ -n "$BASH_TEXT" ]] || exit 0
+    COMMAND=$BASH_TEXT
+fi
 
 check_deletes "$COMMAND"
 # A second reading, so it can only block more.

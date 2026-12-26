@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Scan files for high-confidence secret patterns and oversized files.
 
 A net, not a guarantee: only well-known token shapes and long literal

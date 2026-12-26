@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The read-only secret scan `claude-sync doctor` prints (issue 73).
 
 Looks at the live files capture would take and scans those that are new

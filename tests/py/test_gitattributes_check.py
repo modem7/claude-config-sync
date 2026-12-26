@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """scripts/gitattributes_check.py: swapping .gitattributes must change nothing real.
 
 Each test builds a throwaway repo under tmp_path, runs the checker against a

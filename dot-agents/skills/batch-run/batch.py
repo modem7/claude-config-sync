@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Run several read-only shell commands in parallel and print one compact summary.
 
 This lets a model gather a lot of context from a single tool call, instead of

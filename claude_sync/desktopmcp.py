@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """MCP servers in Claude Desktop's claude_desktop_config.json (issue 262).
 
 Desktop keeps one config file per profile: the data dir of the app, or of

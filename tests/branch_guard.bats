@@ -1,4 +1,6 @@
 #!/usr/bin/env bats
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 
 setup() {
   load 'test_helper'
@@ -317,4 +319,16 @@ allowed() {
   [ "$status" -eq 0 ]
   CC_PROTECT_BRANCHES=develop run run_hook 'git push origin develop'
   [ "$status" -eq 2 ]
+}
+
+# --- PowerShell tool (more cases in tests/py/test_powershell_guards.py) ---
+
+@test "a push from the PowerShell tool is checked" {
+  run_hook() {
+    jq -n --arg c "$1" '{tool_name: "PowerShell", tool_input: {command: $c}}' | "$HOOK"
+  }
+  blocked "& 'C:\Program Files\Git\cmd\git.exe' push origin main"
+  blocked $'Set-Location x; git push `\n  --force origin feature/x'
+  allowed 'git push origin feature/x'
+  allowed "git commit -m 'git push origin main'"
 }

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """util.replace: a destination Windows briefly holds open is retried."""
 
 from __future__ import annotations

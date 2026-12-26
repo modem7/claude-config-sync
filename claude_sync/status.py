@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """`claude-sync status --line [--json]`: at most one line, only when this
 machine needs attention, so a healthy machine prints nothing. Meant for a
 SessionStart hook. Plain hook stdout reaches Claude only, so the hook uses

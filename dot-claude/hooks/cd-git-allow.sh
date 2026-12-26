@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # ================================================================
 # cd-git-allow.sh — Auto-approve cd+git compound commands
 # ================================================================
@@ -15,6 +18,7 @@
 #
 # TRIGGER: PreToolUse
 # MATCHER: "Bash"
+#   Not PowerShell: it only approves, so without it a call just prompts.
 #
 # INCIDENT: GitHub Issue #32985 (9 reactions)
 #

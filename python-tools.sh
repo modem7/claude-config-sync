@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # Provisions what the agent-memory plugin needs to start, since it comes via
 # claude.ai plugin sync rather than this repo, so claude-sync.sh can't carry
 # its dependencies. Its MCP server and hooks run `python` (Ubuntu only ships

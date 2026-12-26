@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Reads and writes the per-machine config file (machines/<hostname>.conf).
 
 The file maps a hostname to the local project

@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # ================================================================
 # branch-guard.sh — Branch Push Protector
 # ================================================================
@@ -10,7 +13,7 @@
 #   Protected branch pushes bypass code review.
 #
 # TRIGGER: PreToolUse
-# MATCHER: "Bash"
+# MATCHER: "Bash|PowerShell"
 #
 # HOW IT CHECKS:
 #   1. If any line starts with "git push", the whole command is
@@ -48,6 +51,8 @@
 #   deliberately obfuscated commands, or $_ after a "gh pr"
 #   base-branch option. A heredoc body is scanned
 #   only when a shell is named on its line.
+#   A PowerShell command is first rewritten as Bash lines, so the
+#   same checks run on it; lib-powershell.sh lists what it misses.
 #
 # CONFIGURATION:
 #   CC_PROTECT_BRANCHES — colon-separated list of protected branches
@@ -63,6 +68,12 @@ COMMAND=$(json_get tool_input.command "$INPUT")
 
 if [[ -z "$COMMAND" ]]; then
     exit 0
+fi
+
+# PowerShell: check the same commands written as Bash.
+if is_powershell "$INPUT"; then
+    { . "$(dirname "${BASH_SOURCE[0]}")/lib-powershell.sh" && COMMAND=$(ps_commands bash "$COMMAND"); } ||
+        { echo "BLOCKED: $(basename "$0") cannot read this PowerShell command (lib-powershell.sh or awk failed)." >&2; exit 2; }
 fi
 
 # jq on Windows writes CRLF, which would break a backslash-newline.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """scripts/integration.py: switches one plugin, MCP server or skill on or off.
 
 Each test fills the fake HOME, runs the script there and checks the files.

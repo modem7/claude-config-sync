@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """MCP sync wired into the sync flow (gitflow): MCP_SYNC=on in the conf
 syncs the user-scope servers in ~/.claude.json through mcp/servers.json.
 

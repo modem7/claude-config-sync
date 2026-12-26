@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Export the generic tool into the public mirror repo.
 
 Only the PATHS whitelist (plus README.public.md as README.md) is copied;
@@ -39,7 +41,7 @@ PATHS = (
     "install.sh", "claude-sync.sh", "npm-tools.sh", "gh-tools.sh", "python-tools.sh",
     "get.sh", "get.ps1",
     "install.cmd", "claude-sync.cmd", "claude_sync", "pytest.ini",
-    "CONTRIBUTING.md", "CLAUDE.md", "AGENTS.md", "LICENSE", ".gitattributes", ".gitignore",
+    "CONTRIBUTING.md", "CLAUDE.md", "AGENTS.md", "LICENSE", "NOTICE", ".gitattributes", ".gitignore",
     ".editorconfig", ".wakatime-project", "renovate.json", ".github", "docs", "tests",
     "dot-claude/CLAUDE.md", "dot-claude/settings.json", "dot-claude/hooks", "dot-claude/agents",
     "dot-agents", "scripts", "integrations.example.json",

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Per-machine profiles.
 
 A profile lets one machine differ from the shared config in agents, hooks,

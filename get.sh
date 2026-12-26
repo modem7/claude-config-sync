@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # get.sh: one-command setup of claude-config on Linux or macOS.
 # Installs git, python3 and gh if needed, logs gh in, clones your
 # private sync repo and runs its install.sh.

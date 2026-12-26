@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for claude_sync.install, ported from the install.sh cases of
 tests/sync_cli.bats and tests/profile.bats, plus the installer's new
 checks. install.main runs in-process against the `world` origin and the

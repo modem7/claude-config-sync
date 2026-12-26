@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # Provisions npm-installed companion tools for Claude Code that live outside
 # the plugin marketplace system, so claude-sync.sh has no way to carry them
 # via git. install.sh calls this on every run: `npm install -g pkg@latest` is

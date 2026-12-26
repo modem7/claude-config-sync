@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The guard hooks must read their input and block without jq.
 
 Windows machines often have no jq. A hook that cannot read its input allows

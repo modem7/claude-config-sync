@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for the apply backups (issue 72): before apply overwrites or deletes
 a live file whose bytes differ, it copies it to
 ~/.claude/.claude-sync-backups/<UTC time>/<path>. Placeholder hostnames

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Companion tools the installer provisions on every run.
 
 Port of npm-tools.sh, gh-tools.sh and python-tools.sh. Each step is

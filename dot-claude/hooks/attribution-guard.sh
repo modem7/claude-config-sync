@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # ================================================================
 # attribution-guard.sh - AI Attribution Blocker
 # ================================================================
@@ -9,7 +12,7 @@
 #   asks for it does not override that rule.
 #
 # TRIGGER: PreToolUse
-# MATCHER: "Bash"
+# MATCHER: "Bash|PowerShell"
 #
 # WHAT IT BLOCKS (exit 2):
 #   A writing git/gh action whose text contains attribution:
@@ -29,6 +32,11 @@
 #   - Read-only commands (git log --grep, grep, gh pr view, ...)
 #   - git filter-branch / filter-repo (used to strip attribution)
 #   - Writes without attribution text
+#
+# POWERSHELL: the command is also read as PowerShell (lib-powershell.sh),
+#   so quoted paths, here-strings and Set-Location work. Not seen: text
+#   or paths built from variables other than $HOME, $env:USERPROFILE,
+#   $env:TEMP and $env:TMP.
 #
 # FAILURE MODE:
 #   neither jq nor python, or input not parseable: warn on stderr, exit 0.
@@ -57,6 +65,18 @@ if [[ -z "$COMMAND" ]]; then
     exit 0
 fi
 
+# What the write and file checks read. PowerShell: also as Bash lines.
+CHECKED=$COMMAND
+POWERSHELL=0
+if is_powershell "$INPUT"; then
+    POWERSHELL=1
+    if . "$(dirname "${BASH_SOURCE[0]}")/lib-powershell.sh" && READ_AS_BASH=$(ps_commands bash "$COMMAND"); then
+        CHECKED=$READ_AS_BASH
+    else
+        echo "attribution-guard: PowerShell command read as plain text only" >&2
+    fi
+fi
+
 # --- Is this a writing git/gh action? ---
 # Start of word: line start or a non-name character before git/gh.
 SOW='(^|[^[:alnum:]_.-])'
@@ -69,9 +89,9 @@ GH_API="${SOW}gh${GH_OPTS}\s+api([^[:alnum:]_-]|$)"
 GH_API_BODY='\s(-f|-F|--field|--raw-field|--input)(=|\s|[^[:space:]])'
 
 is_write=0
-if grep -qE "$GIT_WRITE" <<<"$COMMAND" || grep -qE "$GH_WRITE" <<<"$COMMAND"; then
+if grep -qE "$GIT_WRITE" <<<"$CHECKED" || grep -qE "$GH_WRITE" <<<"$CHECKED"; then
     is_write=1
-elif grep -qE "$GH_API" <<<"$COMMAND" && grep -qE "$GH_API_BODY" <<<"$COMMAND"; then
+elif grep -qE "$GH_API" <<<"$CHECKED" && grep -qE "$GH_API_BODY" <<<"$CHECKED"; then
     is_write=1
 fi
 
@@ -128,6 +148,24 @@ strip_quotes() {
     printf '%s' "$s"
 }
 
+# Expands ~ and, for PowerShell, the home and temp variables. A Windows path
+# (C:\x) gets forward slashes.
+full_path() {
+    local p=${1/#\~/$HOME} low
+    if (( POWERSHELL )); then
+        low=${p,,}
+        case "$low" in
+            '$home'*) p=$HOME${p:5} ;;
+            '$env:userprofile'*) p=${USERPROFILE:-$HOME}${p:16} ;;
+            '$env:temp'*) p=${TEMP:-/tmp}${p:9} ;;
+            '$env:tmp'*) p=${TMP:-/tmp}${p:8} ;;
+        esac
+    fi
+    [[ "$p" =~ ^[A-Za-z]:[/\\] ]] && p=${p//\\//}
+    printf '%s' "$p"
+}
+is_absolute() { [[ "$1" == /* || "$1" =~ ^[A-Za-z]:/ ]]; }
+
 # Base directories for relative paths: hook cwd, plus cd and -C targets.
 BASES=()
 [[ -n "$HOOK_CWD" ]] && BASES+=("$HOOK_CWD")
@@ -135,14 +173,15 @@ BASES+=("$PWD")
 while IFS= read -r d; do
     [[ -z "$d" ]] && continue
     d=$(strip_quotes "$d")
-    d=${d/#\~/$HOME}
-    if [[ "$d" == /* ]]; then
+    d=$(full_path "$d")
+    if is_absolute "$d"; then
         BASES+=("$d")
     elif [[ -n "$HOOK_CWD" ]]; then
         BASES+=("$HOOK_CWD/$d")
     fi
-done < <(grep -oE '(^|[;&|(]|\s)(cd|-C)\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:];&|)]+)' <<<"$COMMAND" \
-    | sed -E 's/^.*(cd|-C)[[:space:]]+//')
+done < <(grep -oE '(^|[;&|(]|\s)(cd|-C)\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:];&|)]+)' <<<"$CHECKED" \
+    | sed -E 's/^.*(cd|-C)[[:space:]]+//'
+    (( POWERSHELL )) && sed -nE 's/^(set-location|sl|push-location|pushd|chdir|cd)[[:space:]]+(-(literal)?path[[:space:]]+)?//Ip' <<<"$CHECKED")
 
 # Candidate file arguments.
 FILES=()
@@ -154,14 +193,14 @@ while IFS= read -r tok; do
         tok=${tok#*=@}
     fi
     FILES+=("$tok")
-done < <(grep -oE '(--body-file|--notes-file|--file|--template|--input|-F|-t)(=|\s+)("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:];&|)]+)' <<<"$COMMAND" \
+done < <(grep -oE '(--body-file|--notes-file|--file|--template|--input|-F|-t)(=|\s+)("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:];&|)]+)' <<<"$CHECKED" \
     | sed -E 's/^(--body-file|--notes-file|--file|--template|--input|-F|-t)(=|[[:space:]]+)//')
 
 for f in "${FILES[@]+"${FILES[@]}"}"; do
     [[ -z "$f" || "$f" == "-" || "$f" == "/dev/stdin" ]] && continue
-    f=${f/#\~/$HOME}
+    f=$(full_path "$f")
     candidates=()
-    if [[ "$f" == /* ]]; then
+    if is_absolute "$f"; then
         candidates=("$f")
     else
         for b in "${BASES[@]}"; do

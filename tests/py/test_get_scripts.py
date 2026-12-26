@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Cheap checks on the one-command setup scripts, get.sh and get.ps1.
 get.sh runs only for --help (nothing is installed); get.ps1 is read as
 text, since CI has no Windows PowerShell. Placeholder names only: this

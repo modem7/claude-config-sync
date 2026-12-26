@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Folder links, with a junction on Windows and a symlink elsewhere.
 
 The symlink tests elsewhere skip on Windows (a symlink needs admin rights or

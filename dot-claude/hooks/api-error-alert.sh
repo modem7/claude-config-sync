@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 . "$(dirname "${BASH_SOURCE[0]}")/lib-json.sh" 2>/dev/null || { echo "$(basename "$0"): lib-json.sh missing, check skipped" >&2; exit 0; }
 INPUT=$(cat)
 REASON=$(json_get stop_reason "$INPUT")

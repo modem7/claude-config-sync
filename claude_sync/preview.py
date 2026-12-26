@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Previews: `status`, `diff` and `sync|pull --dry-run`.
 
 A preview runs the real sync code (gitflow's capture, integrate and apply)

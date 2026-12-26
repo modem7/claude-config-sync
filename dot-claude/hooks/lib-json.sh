@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
+
 # Shared by the hooks: read and write the hook JSON with jq when it is
 # installed, else with Python. Windows machines often have no jq, and a hook
 # that cannot read its input allows everything.
@@ -11,6 +14,7 @@
 #   json_updated_command C  print the PreToolUse output that replaces the command
 #   json_allow REASON       print the PreToolUse output that allows the call
 #   json_file_valid FILE    exit 0 if FILE parses as JSON
+#   is_powershell JSON      exit 0 if the call came from the PowerShell tool
 #   json_tools_missing      exit 0 (and say so on stderr) if neither jq nor Python exists
 #
 # CC_JSON_NO_JQ=1 forces the Python path (the tests use it).
@@ -66,6 +70,14 @@ if isinstance(v, (str, int, float)):
     # Bytes, not print(): Windows text mode would turn every newline into CRLF.
     sys.stdout.buffer.write(str(v).encode("utf-8", "replace"))
 ' "$1" 2>/dev/null || true
+}
+
+# The text test first: a Bash call then costs no extra process.
+is_powershell() {
+    [[ "$1" == *PowerShell* ]] || return 1
+    local tool
+    tool=$(json_get tool_name "$1")
+    [[ "${tool%$'\r'}" == PowerShell ]]
 }
 
 json_valid() {

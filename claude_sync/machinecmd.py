@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """`machine NAME ...`: show or change another machine's config from this one.
 
 A machine you cannot run commands on (a throwaway cloud session, a machine

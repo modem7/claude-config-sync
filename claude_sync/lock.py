@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The lock that stops two runs from rewriting the clone at the same time.
 
 The port of acquire_lock / release_lock in claude-sync.sh. It uses the same

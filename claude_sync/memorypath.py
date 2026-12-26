@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Resolves the memory directory Claude Code uses for a working directory.
 
 Claude Code names a project's folder after its

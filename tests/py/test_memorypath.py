@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 from pathlib import Path
 
 from claude_sync.memorypath import encode_project_path, resolve_memory_dir

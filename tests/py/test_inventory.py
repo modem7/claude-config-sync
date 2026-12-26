@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """private/inventory.md lists exactly what the repo holds.
 
 Skipped where there is no inventory (the public mirror).

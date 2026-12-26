@@ -19,8 +19,30 @@
       "Grep(*)",
       "Glob(*)",
       "LS(*)",
-      "Task(*)",
-      "Bash(gh pr merge *)"
+      "Task(*)"
+    ],
+    "deny": [
+      "Read(//**/.env)",
+      "Read(//**/.env.local)",
+      "Read(//**/.env.production)",
+      "Read(~/**/.env)",
+      "Read(~/**/.env.local)",
+      "Read(~/**/.env.production)",
+      "Read(~/.config/sops/age/keys.txt)",
+      "Read(~/AppData/Roaming/sops/age/keys.txt)",
+      "Read(~/.claude.json)",
+      "Bash(sops decrypt *)",
+      "Bash(sops --decrypt *)",
+      "Bash(sops -d *)",
+      "Bash(sops * -d *)",
+      "Bash(sops * --decrypt *)",
+      "Bash(sops * decrypt *)",
+      "PowerShell(sops decrypt *)",
+      "PowerShell(sops --decrypt *)",
+      "PowerShell(sops -d *)",
+      "PowerShell(sops * -d *)",
+      "PowerShell(sops * --decrypt *)",
+      "PowerShell(sops * decrypt *)"
     ]
   },
   "model": "opusplan",
@@ -47,20 +69,22 @@
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.claude/hooks/destructive-guard.sh\""
+            "command": "\"$HOME/.claude/hooks/destructive-guard.sh\"",
+            "onFailure": "block"
           }
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.claude/hooks/branch-guard.sh\""
+            "command": "\"$HOME/.claude/hooks/branch-guard.sh\"",
+            "onFailure": "block"
           }
         ]
       },
@@ -83,16 +107,17 @@
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.claude/hooks/secret-guard.sh\""
+            "command": "\"$HOME/.claude/hooks/secret-guard.sh\"",
+            "onFailure": "block"
           }
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
@@ -251,8 +276,5 @@
   },
   "pluginConfigs": {},
   "theme": "dark",
-  "switchModelsOnFlag": true,
-  "remoteControlAtStartup": true,
-  "inputNeededNotifEnabled": true,
-  "agentPushNotifEnabled": true
+  "switchModelsOnFlag": true
 }

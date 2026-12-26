@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for claude_sync.tools, ported from tests/npm_tools.bats,
 tests/gh_tools.bats and tests/python_tools.bats.
 

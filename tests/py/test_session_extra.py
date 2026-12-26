@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The session-extra extension point: wired in, and silent unless a profile replaces it."""
 
 import json

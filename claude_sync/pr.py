@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """The PR step of a sync: push sync/<hostname> and make sure a PR is open.
 
 Port of gh_repo_slug, gh_sync_pr_state, pr_fail, ensure_pr and do_push in

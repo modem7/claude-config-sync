@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """claude_sync.desktopmcp: Claude Desktop MCP servers across profiles.
 
 tmp_path only. Fake credentials are built at runtime so no token-shaped

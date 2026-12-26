@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Tests for PLUGINS=full in machines/<hostname>.conf: sync, pull and remote
 then install what settings.json enables (doctor.auto_install_plugins), and
 `machine NAME plugins full|off`. The fake claude only logs its argv and never

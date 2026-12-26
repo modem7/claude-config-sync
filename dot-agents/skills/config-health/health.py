@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 Alex Lane (modem7)
 """Countable checks on this machine's Claude Code setup. Reads only, prints Markdown."""
 
 import argparse
